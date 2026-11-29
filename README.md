@@ -34,7 +34,10 @@ The application is a signup service with a login log: users register, and every 
 | `RETURNING` comparison (`UPDATE`, `DELETE`) | Done (`returning_demo.py`), run on MariaDB 13.0.2 on both team members' machines: 1 statement vs 2 per operation, identical results (section 5) |
 | Data generator (`generate_data.py`) | Done: 200,000 users and 200,000 logins, fixed seed, identical rows in both versions |
 | Storage measurement (`measure_storage.py`) | Done on MariaDB 13.0.2 on both team members' machines, byte-identical output (section 5) |
-| Timing measurements | Not done. We report sizes and statement counts only |
+| Split measurement (`measure_split.py`) | Done on MariaDB 13.0.2 on both team members' machines, identical output: what `UUID` and `INET4` each save in `login_log` (section 5) |
+| Migration measurement (`measure_migration.py`) | Done on MariaDB 13.0.2 on both team members' machines, 3 runs each: how long it takes to convert the baseline tables to the native types (section 5) |
+| Type check (`describe_tables.py`) | Done on MariaDB 13.0.2: `DESCRIBE` as text in `results/describe_tables.txt`, all eight column types as expected (section 3) |
+| Insert and query speed | Not done. We report sizes, statement counts and migration times only |
 
 ## 3. Data model
 
@@ -103,6 +106,15 @@ CREATE TABLE login_log_baseline (
 
 ![login_log_baseline: id and user_id are char(36), ip_address is varchar(15)](docs/describe_login_log_baseline.png)
 
+The screenshots show what `DESCRIBE` printed on our machines. To check the same thing without trusting an image, run [`describe_tables.py`](describe_tables.py) against your own server. It prints `DESCRIBE` for the four tables as text, then compares the column types with what this section says (`uuid` and `inet4` in the modern tables, `char(36)` and `varchar(15)` in the baseline tables), and exits with status 1 if any of them differs:
+
+```
+py describe_tables.py
+py describe_tables.py results/describe_tables.txt    # also saves the text, as UTF-8
+```
+
+The output of that run on MariaDB 13.0.2 is committed as [`results/describe_tables.txt`](results/describe_tables.txt): the server version, `DESCRIBE` for all four tables, and all eight checked column types matching.
+
 A diagram of the four tables is in [`docs/Data_Titans_Schemas.pdf`](docs/Data_Titans_Schemas.pdf).
 
 ## 4. The three features, in plain words
@@ -121,7 +133,7 @@ RETURNING id, created_at;
 
 ## 5. Findings
 
-The raw terminal output behind the numbers below is committed in [`results/`](results/), from Aya's machine (MariaDB 13.0.2). The screenshots in `docs/` show the same runs, plus Aziz's runs of the `RETURNING` demo and the storage measurement.
+The raw terminal output behind the numbers below is committed in [`results/`](results/), from Aya's machine (MariaDB 13.0.2). The screenshots in `docs/` show the same runs, plus Aziz's runs of the `RETURNING` demo and the storage measurement. Files whose names end in `_aya` or `_aziz` come from that team member's machine; the storage, split and migration measurements are committed for both machines.
 
 ### Statements per signup flow (measured)
 
@@ -214,9 +226,97 @@ What the numbers show:
 - **The saving depends on what else is in the row.** `login_log` rows are almost all ids and an address, so the types remove about 48% of the table and its index. `users` rows are mostly e-mail and password hash, which do not change, so the saving is 14 to 17%. The index on `users` shrinks more (28 to 31%) than its data (10 to 11%), because its entries are short: an e-mail plus the primary key.
 - **The size of the types explains the direction.** `UUID` is 16 bytes, `CHAR(36)` in `ascii` is 36. `INET4` is 4 bytes; `VARCHAR(15)` stores 7 to 15 characters plus a length byte. Every secondary index copies the primary key, so a smaller id shrinks every index too.
 - **Page fill is not the main cause.** Rebuilding with packed pages moves the total saving by about 1 point for `login_log` (48.4% to 47.7%) and about 2 for `users` (16.6% to 14.4%). Almost all of the saving comes from the column types.
-- **The `login_log` figure combines two features.** It is `UUID` plus `INET4` together. We did not measure them separately, so we do not say how much each contributes.
+- **The `login_log` figure combines two features.** It is `UUID` plus `INET4` together. The next section separates them.
 
 How far to trust the sizes: they are allocated space, and InnoDB allocates in 1 MB steps once a table is past a few dozen pages. At 200,000 rows that rounding is a few percent of the table. Our first run, with 10,000 logins, reported a saving of exactly 1,048,576 bytes (one 1 MB step) for both the data and the index of `login_log`, which is a sign of that rounding. That is why the generator defaults to 200,000 rows.
+
+### Which feature saves what: `UUID` alone, `INET4` alone, both (measured)
+
+The storage tables above cannot say how much of the `login_log` saving each type contributes. `measure_split.py` builds five `login_log` tables from exactly the same 200,000 rows in the same order (same seed, rows from `generate_data.build_rows`). Structure is identical in all five (primary key, index on `user_id`, foreign key, InnoDB). Only the column types differ, and in the last variant where the login id comes from:
+
+| Variant | `id` and `user_id` | `ip_address` |
+|---|---|---|
+| `baseline` | `CHAR(36)` | `VARCHAR(15)` |
+| `inet4_only` | `CHAR(36)` | `INET4` |
+| `uuid_only` | `UUID` | `VARCHAR(15)` |
+| `modern` | `UUID` | `INET4` |
+| `modern_serverid` | `UUID`, each login id made by the server with `DEFAULT UUID()` | `INET4` |
+
+Before any size is printed, the script compares each table with the baseline by row count and a checksum over each column, so a size is never shown for different data. (In `modern_serverid` the login ids differ from the others by design, so that one column is left out of its check.) The script creates its five tables itself and drops them at the end; the four project tables are not touched. Sizes are read as in the storage measurement above. Run on MariaDB 13.0.2 on both team members' machines; the two output files are identical ([`results/split_output_aya.txt`](results/split_output_aya.txt), [`results/split_output_aziz.txt`](results/split_output_aziz.txt)).
+
+**As loaded** (200,000 rows, bytes):
+
+| Variant | Data | Index | Total | Per row | Saved vs baseline |
+|---|---|---|---|---|---|
+| `baseline` | 37,371,904 | 25,837,568 | 63,209,472 | 316.0 | 0.0% |
+| `inet4_only` | 35,274,752 | 25,837,568 | 61,112,320 | 305.6 | 3.3% |
+| `uuid_only` | 23,642,112 | 12,107,776 | 35,749,888 | 178.7 | 43.4% |
+| `modern` | 20,496,384 | 12,107,776 | 32,604,160 | 163.0 | 48.4% |
+| `modern_serverid` | 13,156,352 | 13,156,352 | 26,312,704 | 131.6 | 58.4% |
+
+**After `OPTIMIZE TABLE`** (pages packed):
+
+| Variant | Data | Index | Total | Per row | Saved vs baseline |
+|---|---|---|---|---|---|
+| `baseline` | 27,885,568 | 18,448,384 | 46,333,952 | 231.7 | 0.0% |
+| `inet4_only` | 24,723,456 | 18,448,384 | 43,171,840 | 215.9 | 6.8% |
+| `uuid_only` | 17,350,656 | 8,962,048 | 26,312,704 | 131.6 | 43.2% |
+| `modern` | 15,253,504 | 8,962,048 | 24,215,552 | 121.1 | 47.7% |
+| `modern_serverid` | 15,253,504 | 8,962,048 | 24,215,552 | 121.1 | 47.7% |
+
+Bytes saved per row compared with the baseline:
+
+| | As loaded | After `OPTIMIZE` |
+|---|---|---|
+| `INET4` alone | 10.5 | 15.8 |
+| `UUID` alone | 137.3 | 100.1 |
+| The two added up | 147.8 | 115.9 |
+| Both together | 153.0 | 110.6 |
+
+What the numbers show:
+
+- **`UUID` does almost all of the work in `login_log`.** Alone it saved 43.4% as loaded and 43.2% after `OPTIMIZE`. `INET4` alone saved 3.3% and 6.8%. That fits what a row holds: two ids against one address.
+- **The two do not simply add up.** Together they saved 5.2 bytes per row more than the sum of the two alone as loaded, and 5.3 bytes less after `OPTIMIZE`. The differences are small and have opposite signs. We did not investigate why and draw no conclusion from them.
+- **Server-made ids.** With `DEFAULT UUID()` the table was smaller as loaded (131.6 bytes per row, 58.4% saved) than with the random ids (163.0). After `OPTIMIZE` the two are identical to the byte. So the extra saving as loaded comes from how full the pages were, not from a smaller type, and it disappears once the table is rebuilt. We did not time inserts, so this says nothing about speed.
+- **Sizes are deterministic here.** Each variant was loaded once per machine, from a fixed seed, and both machines gave the same bytes, so there is no variance to report for sizes.
+
+### Migration: what it costs to switch existing tables (measured)
+
+A team that already has `CHAR(36)` ids and `VARCHAR(15)` addresses would convert them in place. `measure_migration.py` copies the two baseline tables with their 200,000 users and 200,000 logins into a scratch database (`sql_features_migration`, dropped at the end, so the project tables are never altered), then times four `ALTER TABLE` steps as wall-clock seconds seen by the client:
+
+1. drop the foreign key,
+2. `users.id` from `CHAR(36)` to `UUID`,
+3. `login_log` `id`, `user_id` and `ip_address` to `UUID`, `UUID` and `INET4`, in one `ALTER`,
+4. add the foreign key back.
+
+Each run starts from freshly built scratch tables, and there are 3 runs per machine. After the last run, every migrated row is compared with the matching row in the modern tables (e-mails as exact bytes). The script exits with an error instead of reporting times if any row differs. On both machines 200,000 of 200,000 users and 200,000 of 200,000 logins matched. Output: [`results/migration_output_aya.txt`](results/migration_output_aya.txt) and [`results/migration_output_aziz.txt`](results/migration_output_aziz.txt).
+
+Aya's machine (seconds):
+
+| Step | Run 1 | Run 2 | Run 3 | Median |
+|---|---|---|---|---|
+| Drop foreign key | 0.01 | 0.01 | 0.01 | 0.01 |
+| `users.id` to `UUID` | 3.17 | 2.86 | 2.81 | 2.86 |
+| `login_log` to `UUID`, `UUID`, `INET4` | 1.29 | 0.64 | 0.69 | 0.69 |
+| Add foreign key | 1.47 | 1.12 | 1.12 | 1.12 |
+| **Total** | **5.94** | **4.63** | **4.63** | **4.63** |
+
+Aziz's machine (seconds):
+
+| Step | Run 1 | Run 2 | Run 3 | Median |
+|---|---|---|---|---|
+| Drop foreign key | 0.01 | 0.01 | 0.01 | 0.01 |
+| `users.id` to `UUID` | 2.73 | 2.74 | 2.79 | 2.74 |
+| `login_log` to `UUID`, `UUID`, `INET4` | 0.69 | 0.74 | 0.70 | 0.70 |
+| Add foreign key | 1.17 | 1.12 | 1.22 | 1.17 |
+| **Total** | **4.60** | **4.61** | **4.73** | **4.61** |
+
+What the numbers show:
+
+- **The whole conversion took about 4.6 seconds** at this size (median total 4.63 s on Aya's machine, 4.61 s on Aziz's). Converting `users.id` is the largest step (2.86 and 2.74 s), then re-adding the foreign key (1.12 and 1.17 s), then `login_log` (0.69 and 0.70 s). Dropping the key is negligible.
+- **Spread.** Aziz's three totals lie between 4.60 and 4.73 s. On Aya's machine the first run took 5.94 s and the other two 4.63 s, with the first run slower in three of the four steps. We do not know why and claim no reason.
+- **Size afterwards.** The migrated tables take 76,775,424 bytes on both machines. The modern tables as loaded take 102,039,552 (the migrated tables are 24.8% smaller) and after `OPTIMIZE TABLE` 74,678,272 (the sum of the two `Total, after OPTIMIZE` rows above), so the migrated tables are 2,097,152 bytes, two 1 MB allocation steps, larger than packed ones. A migrated table is therefore close to a packed one.
+- **Limits.** The tables were idle and small (400,000 rows in all). We did not test a conversion under concurrent writes, so we say nothing about locking or downtime on a live system.
 
 ### Summary of measurements
 
@@ -229,14 +329,16 @@ How far to trust the sizes: they are allocated space, and InnoDB allocates in 1 
 | `INET4` sorting and range queries (8 addresses) | Correct | 7 of 8 positions wrong, range query missed 2 of 3 rows | Correctness, not size |
 | `login_log` bytes per row, as loaded / after `OPTIMIZE` | 163.0 / 121.1 | 316.0 / 231.7 | 48.4% / 47.7% smaller |
 | `users` bytes per row, as loaded / after `OPTIMIZE` | 347.2 / 252.3 | 416.2 / 294.7 | 16.6% / 14.4% smaller |
+| `login_log` bytes saved per row by each type alone, as loaded / after `OPTIMIZE` | n/a | n/a | `INET4` 10.5 / 15.8; `UUID` 137.3 / 100.1; both 153.0 / 110.6 |
+| Converting the baseline tables with `ALTER TABLE` (200,000 users, 200,000 logins), median of 3 runs | n/a | n/a | 4.63 s on Aya's machine, 4.61 s on Aziz's; every row verified |
 
 ## 6. When each feature is worth it, and when it is not
 
 *What our measurements confirmed or corrected (section 5):*
 
 - **`RETURNING` is not about the id in our baseline.** The baseline generates its UUID in Python, so it already knows the id and does not need a read-back for it. `RETURNING` saves a round trip for values the **server** produces (such as `created_at`) and for `UPDATE` and `DELETE`, where the application otherwise has to `SELECT` first to know which rows changed. The comparison is built around those cases. Confirmed for `UPDATE` and `DELETE`: one statement instead of two (section 5). Where the application already knows the value, as with the Python-generated baseline id, `RETURNING` saves nothing.
-- **`UUID` saves space, and how much depends on the table.** Ids of 16 bytes instead of 36 shrank `login_log`, with `INET4`, by about 48%, and `users` by 14 to 17%. Where the rows are mostly long text, as in `users`, the saving is small. We did not measure insert speed. A random UUID primary key scatters inserts across the index whichever type stores it, and the native type makes the key smaller, not sequential. We make no claim about speed.
-- **`INET4` matters if you sort or filter by range, and it saves space.** With `VARCHAR(15)` our sort was wrong in 7 of 8 positions and the range query silently missed 2 of 3 rows (section 5). For a table that is only ever read by exact match, the gain is storage alone.
+- **`UUID` saves space, and how much depends on the table.** Ids of 16 bytes instead of 36 shrank `login_log`, with `INET4`, by about 48%, and `users` by 14 to 17%. Where the rows are mostly long text, as in `users`, the saving is small. Measured alone, `UUID` saves 43.4% of `login_log` as loaded and 43.2% after `OPTIMIZE` (section 5). We did not measure insert speed. A random UUID primary key scatters inserts across the index whichever type stores it, and the native type makes the key smaller, not sequential. We make no claim about speed.
+- **`INET4` matters if you sort or filter by range, and it saves space.** With `VARCHAR(15)` our sort was wrong in 7 of 8 positions and the range query silently missed 2 of 3 rows (section 5). For a table that is only ever read by exact match, the gain is storage alone, and that gain is small: `INET4` alone saved 3.3% of `login_log` as loaded and 6.8% after `OPTIMIZE` (section 5).
 
 ## 7. How to run it
 
@@ -244,9 +346,9 @@ Requirements: MariaDB 13.0 or newer (we used 13.0.2) and Python 3.13 or newer (t
 
 The commands below use `py`, the Windows Python launcher. On Linux or macOS use `python3` instead. In Git Bash plain `python` can resolve to a different Python without pip, which is why we use `py`.
 
-1. Install the connector:
+1. Install the connector, pinned in `requirements.txt` to the version we tested with:
    ```
-   py -m pip install mysql-connector-python
+   py -m pip install -r requirements.txt
    ```
 2. Load the schema (HeidiSQL: open `database/schema.sql` in a query tab and press F9; or with the command-line client):
    ```
@@ -259,15 +361,16 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
    $env:DB_PASSWORD="your_password"        (PowerShell)
    export DB_PASSWORD='your_password'      (Git Bash, Linux, macOS)
    ```
-   Optional: `DB_HOST` (default `127.0.0.1`), `DB_USER` (default `root`), `DB_NAME` (default `sql_features_project`).
+   Optional: `DB_HOST` (default `127.0.0.1`), `DB_PORT` (default `3306`), `DB_USER` (default `root`), `DB_NAME` (default `sql_features_project`). If another MariaDB or MySQL already listens on port 3306 on your machine, set `DB_PORT` to the port of the server you loaded the schema into; otherwise the scripts reach the wrong server.
 4. Run the modern app:
    ```
    py app_modern.py
    ```
    It signs up a user, logs three logins from different IP addresses, prints the addresses in `INET4` order and prints how many statements it sent to the server.
 
-5. Run the baseline app, the `INET4` demo and the `RETURNING` demo:
+5. Run the baseline app, the `INET4` demo, the `RETURNING` demo and the type check:
    ```
+   py describe_tables.py       # DESCRIBE of the four tables, checks the column types
    py app_baseline.py
    py inet4_demo.py
    py returning_demo.py        # 20 operations per scenario
@@ -282,6 +385,13 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
    ```
    `generate_data.py` first **empties all four tables** (`TRUNCATE`), so run it on a database you can reset. It accepts optional sizes (`py generate_data.py 1000 10000`), but small sizes make the 1 MB allocation steps visible and the saving unreliable. Run both scripts from the repository root.
 
+7. Measure which type saves what, and what migrating costs:
+   ```
+   py measure_split.py           # five login_log tables from the same rows
+   py measure_migration.py       # 3 runs; accepts a number of runs, e.g. py measure_migration.py 5
+   ```
+   Both need the data from step 6. `measure_split.py` needs `generate_data.py` to have been run with the same sizes (the defaults match), and stops with a message if the number of users differs. `measure_migration.py` reads the size of the modern tables "as loaded", and the `OPTIMIZE TABLE` in `measure_storage.py` packs them, so run `measure_migration.py` before `measure_storage.py`, or run `generate_data.py` again first. Each script creates its own scratch tables or database (`split_*` tables, `sql_features_migration`) and drops them at the end, so the account needs the right to create tables and databases.
+
 **Data.** Generated by our own script with a fixed random seed (42), so every run produces the same ids, e-mails and IP addresses. The IP addresses mix one-, two- and three-digit parts, so text sorting goes wrong on them. All users share one password hash, because hashing 200,000 passwords would take far longer and says nothing about the features we compare.
 
 ## 8. How it was made
@@ -290,7 +400,9 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
 - **Statements.** Every statement sent to the server counts as one round trip. Seeding, cleanup and `COMMIT` are not counted. The baseline uses `SELECT ... FOR UPDATE` before `UPDATE` and `DELETE`, so it is safe against concurrent changes and the count is not inflated.
 - **Correctness.** The expected sort order and range for `INET4` are computed in Python with the `ipaddress` module, not taken from the database. Every row returned by `RETURNING` is compared with what the baseline read back.
 - **Storage.** `ANALYZE TABLE`, then `DATA_LENGTH` and `INDEX_LENGTH` from `information_schema.TABLES`, for all four tables, as loaded and after `OPTIMIZE TABLE`. Rows are counted with `COUNT(*)`.
-- **Machines and repeats.** Windows, MariaDB 13.0.2, InnoDB page size 16,384 bytes, on both team members' machines. Each storage run was done once per machine. The data is generated from a fixed seed, and the two machines produced identical bytes. We did not measure timings.
+- **Split.** `measure_split.py` builds five `login_log` tables from the same rows in the same order, differing only in column types (and, for one, in letting the server make the login id). Each table is checked against the baseline with a checksum before any size is reported. Sizes are read as in the storage measurement, as loaded and after `OPTIMIZE TABLE`.
+- **Migration.** `measure_migration.py` copies the baseline tables into a scratch database, times four `ALTER TABLE` steps with `time.perf_counter()`, then verifies every migrated row against the modern tables. Three runs per machine, each from freshly built scratch tables; every run is reported, with the median.
+- **Machines and repeats.** Windows, MariaDB 13.0.2, InnoDB page size 16,384 bytes, on both team members' machines. Each storage run and each split run was done once per machine. The data is generated from a fixed seed, and the two machines produced identical bytes. Migration was run 3 times per machine, and the times differ between machines and between runs, which is why all runs are shown. We did not measure insert or query speed.
 
 Both applications use parameterized queries (`%s` placeholders, never string pasting), keep credentials out of the code, and count every statement sent to the server so round trips can be compared exactly.
 
@@ -300,19 +412,24 @@ docs/               screenshots and the schema diagram
 app_modern.py       application using UUID, INET4, RETURNING
 app_baseline.py     same application without them
 inet4_demo.py       INET4 against VARCHAR(15): sorting and range query
+describe_tables.py  DESCRIBE of the four tables as text, with a column-type check
 returning_demo.py   RETURNING against SELECT + UPDATE/DELETE: statement counts
 generate_data.py    identical synthetic data in both versions (fixed seed)
 measure_storage.py  storage sizes, modern against baseline
-results/            text output of each run (Aya's machine)
+measure_split.py    what UUID and INET4 each save in login_log
+measure_migration.py  time to convert the baseline tables to the native types
+requirements.txt    mysql-connector-python, pinned to the tested version
+results/            text output of each run; _aya and _aziz name the machine
 ```
 
 ## 9. Limitations
 
-- Two local servers (one per team member's machine), same version and settings. Statement counts do not depend on hardware. We did not measure timings, so we claim nothing about speed.
+- Two local servers (one per team member's machine), same version and settings. Statement counts do not depend on hardware, and the sizes came out identical on both machines. Migration times do depend on the machine: they are wall-clock seconds on uncontrolled local machines, three runs each. We did not measure insert or query speed, so we claim nothing about it.
 - Synthetic data, not production traffic. The data has about one login per user, which is unrealistic.
 - Storage sizes are allocated space, which InnoDB rounds in 1 MB steps. At 200,000 rows that is a few percent. Smaller runs are less reliable.
-- The ids are random version-4 UUIDs inserted in random order, the same on both sides. We did not test ids generated by the server (`DEFAULT UUID()`) or time-ordered ids, so we make no claim about them.
-- The `login_log` saving combines `UUID` and `INET4`. We did not separate them.
+- The ids are random version-4 UUIDs inserted in random order, the same on both sides. The split measurement adds one table with server-made ids (`DEFAULT UUID()`), for storage only: we did not time inserts and did not test time-ordered ids, so we make no claim about speed.
+- The split was measured for `login_log` only. `users` has no `INET4` column, so its saving in section 5 is `UUID` alone.
+- Migration was timed on idle scratch tables with 200,000 users and 200,000 logins, not on a live system. We did not test it under concurrent writes, so we say nothing about locking or downtime. The first of Aya's three runs was slower than the other two and we do not know why.
 - Three features only. We chose depth over a long list.
 
 ## 10. Team

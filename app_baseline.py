@@ -2,7 +2,7 @@
 
 Run:  python app_baseline.py
 Connection settings come from environment variables, never from the code:
-    DB_HOST (default 127.0.0.1), DB_USER (default root),
+    DB_HOST (default 127.0.0.1), DB_PORT (default 3306), DB_USER (default root),
     DB_PASSWORD (required), DB_NAME (default sql_features_project)
 
 Differences from app_modern.py, on purpose:
@@ -27,6 +27,7 @@ QUERY_COUNT = 0
 def get_connection():
     return mysql.connector.connect(
         host=os.environ.get("DB_HOST", "127.0.0.1"),
+        port=int(os.environ.get("DB_PORT", "3306")),
         user=os.environ.get("DB_USER", "root"),
         password=os.environ["DB_PASSWORD"],
         database=os.environ.get("DB_NAME", "sql_features_project"),

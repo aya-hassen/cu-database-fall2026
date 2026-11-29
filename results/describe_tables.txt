@@ -1,0 +1,41 @@
+MariaDB version: 13.0.2-MariaDB
+
+DESCRIBE users_modern;
+Field          Type          Null  Key  Default              Extra
+id             uuid          NO    PRI  uuid()
+email          varchar(255)  NO    UNI  NULL
+password_hash  varchar(255)  NO         NULL
+created_at     timestamp     NO         current_timestamp()
+
+DESCRIBE login_log_modern;
+Field         Type       Null  Key  Default              Extra
+id            uuid       NO    PRI  uuid()
+user_id       uuid       NO    MUL  NULL
+ip_address    inet4      NO         NULL
+logged_in_at  timestamp  NO         current_timestamp()
+
+DESCRIBE users_baseline;
+Field          Type          Null  Key  Default              Extra
+id             char(36)      NO    PRI  NULL
+email          varchar(255)  NO    UNI  NULL
+password_hash  varchar(255)  NO         NULL
+created_at     timestamp     NO         current_timestamp()
+
+DESCRIBE login_log_baseline;
+Field         Type         Null  Key  Default              Extra
+id            char(36)     NO    PRI  NULL
+user_id       char(36)     NO    MUL  NULL
+ip_address    varchar(15)  NO         NULL
+logged_in_at  timestamp    NO         current_timestamp()
+
+CHECK: column types against what the project expects
+  OK        users_modern.id: expected uuid, found uuid
+  OK        login_log_modern.id: expected uuid, found uuid
+  OK        login_log_modern.user_id: expected uuid, found uuid
+  OK        login_log_modern.ip_address: expected inet4, found inet4
+  OK        users_baseline.id: expected char(36), found char(36)
+  OK        login_log_baseline.id: expected char(36), found char(36)
+  OK        login_log_baseline.user_id: expected char(36), found char(36)
+  OK        login_log_baseline.ip_address: expected varchar(15), found varchar(15)
+
+All types as expected.
