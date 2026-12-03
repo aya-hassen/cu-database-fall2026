@@ -12,14 +12,13 @@ A project for area 1, "SQL that saves you work" for the [MariaDB student databas
 
 **Which server produced which result.** Every result in this README comes from MariaDB 13.0.2. The storage, split, migration, statement-count, `INET4` and `RETURNING` results come from both team machines (Windows). The edge-case, insert-speed (both sizes), concurrent-`ALTER` and range-query results come from Aziz's machine (12 CPUs, Python 3.13.4, a 2,595,225,600-byte InnoDB buffer pool, lowered to 67,108,864 bytes for the large insert test). Result file names that depend on the server carry its version. `python run_all.py --full --save` saves the measurement outputs for any server, except the large insert test (section 7).
 
-**Quick start** (Docker; a local install works too, see section 7):
+**Quick start** (one command with Docker; a local install works too, see section 7):
 
 ```
-export DB_PASSWORD='choose_a_password'      # PowerShell: $env:DB_PASSWORD="choose_a_password"
-docker compose up -d --wait                 # MariaDB with the schema loaded
-pip install -r requirements.txt
-python run_all.py                           # demos, edge cases and the tests, about a minute
+DB_PASSWORD='choose_a_password' docker compose run --rm runner
 ```
+
+In PowerShell: `$env:DB_PASSWORD="choose_a_password"; docker compose run --rm runner`. It starts MariaDB, loads the schema, and runs the demos, edge cases and tests. `docker compose --profile run down -v` removes everything again.
 
 **Contents:** 1 What this project is · 2 Progress · 3 Data model · 4 The features in plain words · 5 Findings · 6 When each feature is worth it · 7 How to run it, test it and reuse it · 8 How it was made · 9 Limitations · 10 Team · 11 References · 12 Licence
 
@@ -58,7 +57,7 @@ The application is a signup service with a login log: users register, and every 
 | Range queries (`measure_range_query.py`) | Done on MariaDB 13.0.2: indexed `INET4` against two text queries, `EXPLAIN` and 20 timed repeats (section 5) |
 | Tests and CI (`tests/`, `.github/workflows/ci.yml`) | 28 tests, all passing on MariaDB 13.0.2; those that need a newer server are skipped with the reason on older ones. CI runs them on 11.8 and 13.0 |
 | Examples (`examples/`) | Five paste-ready `.sql` files, each run by the tests |
-| Docker, loader, runner (`docker-compose.yml`, `load_schema.py`, `run_all.py`) | Done. Docker path not yet run by us on a 13.0 image |
+| Docker, loader, runner (`docker-compose.yml`, `load_schema.py`, `run_all.py`) | Done. The Docker path was run on a 13.0.2 image: all demos, edge cases and 28 tests passed |
 
 ## 3. Data model
 
@@ -580,7 +579,7 @@ py -m unittest discover -s tests -v
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 as service containers, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version.
+`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 as service containers, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version. A second job runs the one-command Docker path.
 
 ### Examples to copy
 
@@ -652,7 +651,7 @@ results/            text output of each run; _aya and _aziz name the machine
 - The split was measured for `login_log` only. `users` has no `INET4` column, so its saving in section 5 is `UUID` alone.
 - Migration was timed on idle scratch tables with 200,000 users and 200,000 logins, not on a live system. Concurrent writes are measured separately (section 5) with one writer. The first of Aya's three migration runs was slower than the other two and we do not know why.
 - Three features only (plus `INET6`, `UUID_V4()`, `UUID_V7()` and `CREATE OR REPLACE` in the measurements and examples). We chose depth over a long list. Replication was not tested.
-- The tests cover the behaviour the README claims, not every line of the scripts; there is no coverage measurement. The Docker path has not been run by us.
+- The tests cover the behaviour the README claims, not every line of the scripts; there is no coverage measurement.
 
 ## 10. Team
 
