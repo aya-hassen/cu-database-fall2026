@@ -127,6 +127,7 @@ def chart_insert_speed():
     ax.set_ylabel(f"seconds to insert {rows_n} rows")
     ax.set_title(f"Insert time by key type (MariaDB {version_of(text)}): median, bars show min to max of {reps} runs",
                  fontsize=9)
+    ax.tick_params(axis="x", labelsize=7)
     style(ax)
     save(fig, "chart_insert_speed.png")
 

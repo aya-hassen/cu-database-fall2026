@@ -1,26 +1,30 @@
 MariaDB version: 13.0.2-MariaDB
-innodb_buffer_pool_size: 2,118,123,520 bytes, innodb_flush_log_at_trx_commit: 1
+innodb_buffer_pool_size: 2,595,225,600 bytes, innodb_flush_log_at_trx_commit: 1
 Rows per run: 100,000, batch: 1000 rows per INSERT and COMMIT, repeats: 5
-Python: 3.14.3, CPUs seen by Python: 8
+Python: 3.13.4, CPUs seen by Python: 12
 
-repeat 1 done: char_v4 0.96s   char_v7 0.86s   uuid_v4 0.87s   uuid_v7 0.79s   uuid_server 0.51s
-repeat 2 done: char_v4 0.90s   char_v7 0.83s   uuid_v4 0.77s   uuid_v7 0.67s   uuid_server 0.45s
-repeat 3 done: char_v4 0.79s   char_v7 0.68s   uuid_v4 0.71s   uuid_v7 0.72s   uuid_server 0.50s
-repeat 4 done: char_v4 0.81s   char_v7 0.67s   uuid_v4 0.75s   uuid_v7 0.68s   uuid_server 0.42s
-repeat 5 done: char_v4 0.78s   char_v7 0.72s   uuid_v4 0.69s   uuid_v7 0.65s   uuid_server 0.44s
+repeat 1 done: char_v4 0.83s   char_v7 0.71s   uuid_v4 0.77s   uuid_v7 0.68s   uuid_server 0.47s   uuid_server_v4 0.79s   uuid_server_v7 0.63s
+repeat 2 done: char_v4 0.84s   char_v7 0.71s   uuid_v4 0.71s   uuid_v7 0.69s   uuid_server 0.44s   uuid_server_v4 0.76s   uuid_server_v7 0.60s
+repeat 3 done: char_v4 0.77s   char_v7 0.69s   uuid_v4 0.73s   uuid_v7 0.70s   uuid_server 0.42s   uuid_server_v4 0.73s   uuid_server_v7 0.60s
+repeat 4 done: char_v4 0.75s   char_v7 0.67s   uuid_v4 0.67s   uuid_v7 0.66s   uuid_server 0.45s   uuid_server_v4 0.73s   uuid_server_v7 0.62s
+repeat 5 done: char_v4 0.76s   char_v7 0.79s   uuid_v4 0.70s   uuid_v7 0.68s   uuid_server 0.48s   uuid_server_v4 0.78s   uuid_server_v7 0.60s
 
-variant        median s    min s    max s  stdev s    rows/s   data+index MB
-char_v4            0.81     0.78     0.96     0.08   122,740            10.0
-char_v7            0.72     0.67     0.86     0.09   138,883            11.1
-uuid_v4            0.75     0.69     0.87     0.07   133,223             6.8
-uuid_v7            0.68     0.65     0.79     0.06   146,722             6.8
-uuid_server        0.45     0.42     0.51     0.04   219,985             4.7
+variant           median s    min s    max s  stdev s    rows/s   data+index MB
+char_v4               0.77     0.75     0.84     0.04   129,636            11.1
+char_v7               0.71     0.67     0.79     0.05   141,294            11.1
+uuid_v4               0.71     0.67     0.77     0.04   140,314             6.8
+uuid_v7               0.68     0.66     0.70     0.01   146,233             7.9
+uuid_server           0.45     0.42     0.48     0.03   224,127             4.7
+uuid_server_v4        0.76     0.73     0.79     0.03   131,285             6.8
+uuid_server_v7        0.60     0.60     0.63     0.01   165,585             4.7
 
 Median time relative to char_v4 (1.00 = the same; below 1.00 = faster):
-  char_v4        1.00
-  char_v7        0.88
-  uuid_v4        0.92
-  uuid_v7        0.84
-  uuid_server    0.56
+  char_v4           1.00
+  char_v7           0.92
+  uuid_v4           0.92
+  uuid_v7           0.89
+  uuid_server       0.58
+  uuid_server_v4    0.99
+  uuid_server_v7    0.78
 
 Spread: when max minus min is a large part of the median, the machine was too noisy to rank those variants.

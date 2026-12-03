@@ -24,6 +24,7 @@ What each run records, taken from the writer's point of view:
                          the pause an application would have felt
   writer errors          INSERTs that failed, with the first error message
   ALTER outcome          done, or the server's refusal
+  rows intact            every row the writer inserted is read back afterwards
 
 Every statement the server refuses is a result, not a crash: "this combination
 is not allowed on this version" is exactly what a reader needs to know.
@@ -43,6 +44,7 @@ from db import get_connection, ident, server_version
 
 SCRATCH = "sql_features_concurrent"
 TABLE = "login_log_baseline"
+WRITER_IP = "172.16.0.1"  # build() only makes 10.x addresses, so this marks the writer's rows
 
 CONVERT = ("MODIFY id UUID NOT NULL, MODIFY user_id UUID NOT NULL, "
            "MODIFY ip_address INET4 NOT NULL")
@@ -81,6 +83,7 @@ class Writer(threading.Thread):
         self.stop = threading.Event()
         self.samples = []          # (start_time, duration) of each completed INSERT
         self.errors = []
+        self.written = {}          # id -> user_id of every INSERT the server accepted
         self.ready = threading.Event()
 
     def run(self):
@@ -91,16 +94,25 @@ class Writer(threading.Thread):
                   "VALUES (%s, %s, %s)")
         self.ready.set()
         while not self.stop.is_set():
-            row = (str(uuid.uuid4()), str(uuid.uuid4()), "192.168.1.10")
+            row = (str(uuid.uuid4()), str(uuid.uuid4()), WRITER_IP)
             start = time.perf_counter()
             try:
                 cursor.execute(insert, row)
                 self.samples.append((start, time.perf_counter() - start))
+                self.written[row[0]] = row[1]
             except mysql.connector.Error as err:
                 self.errors.append(f"{err.errno}: {err.msg}")
                 time.sleep(0.01)
         cursor.close()
         conn.close()
+
+
+def count_intact(cursor, written):
+    """How many of the writer's rows are in the table, with the same user_id and address."""
+    cursor.execute(f"SELECT id, user_id, ip_address FROM {ident(TABLE)} WHERE ip_address = %s",
+                   (WRITER_IP,))
+    found = {str(i): str(u) for i, u, ip in cursor.fetchall() if str(ip) == WRITER_IP}
+    return sum(1 for key, user in written.items() if found.get(key) == user)
 
 
 def one_run(conn, cursor, mode, n):
@@ -122,6 +134,8 @@ def one_run(conn, cursor, mode, n):
     time.sleep(0.5)                       # a little after, to see recovery
     writer.stop.set()
     writer.join()
+    conn.commit()                         # fresh snapshot before reading the writer's rows
+    intact = count_intact(cursor, writer.written)
 
     during = [d for s, d in writer.samples if t0 <= s <= t1]
     rate_before = sum(1 for s, d in writer.samples if t_warm <= s < t0) / (t0 - t_warm)
@@ -137,6 +151,8 @@ def one_run(conn, cursor, mode, n):
         "errors": len(writer.errors),
         "first_error": writer.errors[0] if writer.errors else "",
         "outcome": outcome,
+        "written": len(writer.written),
+        "intact": intact,
     }
 
 
@@ -165,6 +181,8 @@ def main():
             for mode in MODES:
                 res = one_run(conn, cursor, mode, n)
                 results[mode].append(res)
+                if res["intact"] != res["written"]:
+                    say(f"run {r}  {mode}: only {res['intact']} of {res['written']} writer rows intact")
                 if res["writes_during"] is None:
                     say(f"run {r}  {mode:<19} {res['outcome']}")
                     continue
@@ -195,6 +213,11 @@ def main():
             firsts = [x["first_error"] for x in runs if x["first_error"]]
             if firsts:
                 say(f"{mode}: first writer error: {firsts[0]}")
+        written = sum(x["written"] for runs in results.values() for x in runs)
+        intact = sum(x["intact"] for runs in results.values() for x in runs)
+        say(f"Writer rows checked after every run: {intact} of {written} present and unchanged.")
+        if intact != written:
+            sys.exit("Rows written during the test were lost or changed.")
     finally:
         cursor.execute(f"DROP DATABASE IF EXISTS {ident(SCRATCH)}")
         conn.commit()
