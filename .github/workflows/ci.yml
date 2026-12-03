@@ -64,3 +64,19 @@ jobs:
           name: results-mariadb-${{ matrix.mariadb }}
           path: results/run_*
           if-no-files-found: ignore
+
+
+  docker:
+    name: Docker one-command path
+    runs-on: ubuntu-latest
+    env:
+      DB_PASSWORD: ci_only_password
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start MariaDB, load the schema, run the demos and tests
+        run: docker compose run --rm runner
+
+      - name: Clean up
+        if: always()
+        run: docker compose --profile run down -v
