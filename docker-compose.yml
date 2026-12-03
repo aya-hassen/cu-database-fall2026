@@ -28,5 +28,20 @@ services:
       timeout: 5s
       retries: 30
 
+  # One command for everything:  DB_PASSWORD=choose_one docker compose run --rm runner
+  runner:
+    image: python:3.13-slim
+    profiles: [run]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      DB_HOST: mariadb
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    command: sh -c "pip install -q -r requirements.txt && python run_all.py"
+
 volumes:
   mariadb_data:

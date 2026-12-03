@@ -14,7 +14,7 @@ import sys
 
 import mysql.connector
 
-from db import get_connection
+from db import get_connection, ident
 
 TABLES = [
     "users_modern",
@@ -76,7 +76,7 @@ def main():
         say("MariaDB version: " + text(cursor.fetchone()[0]))
         say()
         for table in TABLES:
-            cursor.execute(f"DESCRIBE {table}")  # fixed table names, no user input
+            cursor.execute(f"DESCRIBE {ident(table)}")
             rows = cursor.fetchall()
             say("DESCRIBE " + table + ";")
             for line in format_table(rows):

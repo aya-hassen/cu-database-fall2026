@@ -25,8 +25,9 @@ ALTER TABLE ex_old_logins MODIFY id UUID NOT NULL, MODIFY user_id UUID NOT NULL,
                           MODIFY ip INET4 NOT NULL;
 ALTER TABLE ex_old_logins ADD CONSTRAINT fk_ex_old_user FOREIGN KEY (user_id) REFERENCES ex_old_users (id);
 
--- These ALTERs copy the table and block writes while they run (see
--- results/concurrent_alter_*.txt). Convert a big table in a quiet window.
+-- Whether these ALTERs block writes depends on the server version. On 13.0.2 the type change
+-- let writes continue (results/concurrent_alter_mariadb-13.0.2.txt); on 10.11 it blocked them.
+-- Test on your own version before converting a busy table.
 SELECT l.id, l.user_id, l.ip, u.email FROM ex_old_logins l JOIN ex_old_users u ON u.id = l.user_id;
 
 DROP TABLE ex_old_logins, ex_old_users;

@@ -67,3 +67,14 @@ Server default sql_mode: STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_
   INSERT then ROLLBACK               returned [(8, 'ghost')]; rows kept after rollback: 0
   BEFORE INSERT trigger              client typed 'quiet', RETURNING gave [('QUIET',)], table holds ('QUIET',)
 
+== 5. Does ORDER BY on a UUID follow creation order?
+  UUID()                             UUID column: True   CHAR(36) column: True
+  UUID_V4()                          UUID column: False   CHAR(36) column: False
+  UUID_V7()                          UUID column: True   CHAR(36) column: True
+
+== 6. INET4 with INET6, and what RETURNING may not contain
+  INET4 column into INET6 column     accepted
+  join INET4 = INET6                 accepted, returned [(1,)]
+  aggregate in RETURNING             REJECTED  1111: Invalid use of group function
+  two-row subquery in RETURNING      REJECTED  1242: Subquery returns more than 1 row
+

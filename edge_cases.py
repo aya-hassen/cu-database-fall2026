@@ -5,7 +5,7 @@ Run:  python edge_cases.py [output_file]
 No project data is needed. Everything happens in a scratch database
 (sql_features_edge) that is dropped at the end; the project tables are not touched.
 
-Four experiments, each printing what the server actually did, so a reader
+Six experiments, each printing what the server actually did, so a reader
 sees the behaviour instead of taking our word for it:
 
   1. UUID against CHAR(36): which spellings the native type accepts, and what
@@ -18,11 +18,14 @@ sees the behaviour instead of taking our word for it:
      SELECT, ON DUPLICATE KEY UPDATE, REPLACE), what it does inside a
      transaction that is rolled back, how it interacts with a trigger, and
      what it refuses (multi-table DELETE).
+  5. Whether ORDER BY on UUID() / UUID_V4() / UUID_V7() values follows creation order.
+  6. INET4 values in INET6 columns, and aggregates or subqueries inside RETURNING.
 
 Results depend on the server version. The output states the version it ran
 on; a result file committed in results/ belongs to that version only.
 """
 import sys
+import time
 import warnings
 
 import mysql.connector
@@ -203,6 +206,50 @@ def experiment_returning(cursor, conn, version):
     say()
 
 
+# ---- 5. UUID ordering by version ------------------------------------------------
+
+def experiment_uuid_order(cursor, version):
+    say("== 5. Does ORDER BY on a UUID follow creation order?")
+    functions = ["UUID"] + (["UUID_V4", "UUID_V7"] if version >= (11, 7, 0) else [])
+    for function in functions:
+        cursor.execute("DROP TABLE IF EXISTS t_order")
+        cursor.execute("CREATE TABLE t_order (n INT PRIMARY KEY, v UUID NOT NULL, "
+                       "s CHAR(36) CHARACTER SET ascii NOT NULL)")
+        for n in range(200):
+            cursor.execute(f"SET @u = {function}()")
+            cursor.execute("INSERT INTO t_order VALUES (%s, @u, @u)", (n,))
+            time.sleep(0.002)
+        result = []
+        for column in ("v", "s"):
+            cursor.execute(f"SELECT n FROM t_order ORDER BY {ident(column)}")
+            result.append([r[0] for r in cursor.fetchall()] == list(range(200)))
+        say(f"  {function + '()':<34} UUID column: {result[0]}   CHAR(36) column: {result[1]}")
+    if len(functions) == 1:
+        say("  UUID_V4() and UUID_V7() not run: need MariaDB 11.7 or newer")
+    say()
+
+
+# ---- 6. INET4 with INET6, and RETURNING restrictions ----------------------------
+
+def experiment_limits(cursor, conn, version):
+    say("== 6. INET4 with INET6, and what RETURNING may not contain")
+    cursor.execute("DROP TABLE IF EXISTS t_a, t_b, t_ret")
+    cursor.execute("CREATE TABLE t_a (v INET4 NOT NULL)")
+    cursor.execute("CREATE TABLE t_b (v INET6 NOT NULL)")
+    cursor.execute("INSERT INTO t_a VALUES ('192.168.1.10')")
+    if version >= (11, 3, 0):
+        show("INET4 column into INET6 column", attempt(cursor, "INSERT INTO t_b SELECT v FROM t_a"))
+        show("join INET4 = INET6", attempt(cursor, "SELECT COUNT(*) FROM t_a JOIN t_b ON t_a.v = t_b.v"))
+    else:
+        say("  INET4 to INET6 conversion not run: needs MariaDB 11.3 or newer")
+    cursor.execute("CREATE TABLE t_ret (n INT)")
+    show("aggregate in RETURNING", attempt(cursor, "INSERT INTO t_ret VALUES (1), (2) RETURNING SUM(n)"))
+    show("two-row subquery in RETURNING", attempt(
+        cursor, "INSERT INTO t_ret VALUES (3) RETURNING (SELECT v FROM t_a UNION ALL SELECT v FROM t_a)"))
+    conn.rollback()
+    say()
+
+
 def main():
     out_file = sys.argv[1] if len(sys.argv) > 1 else None
     conn = get_connection()
@@ -225,6 +272,8 @@ def main():
             experiment_inet(cursor, label)
         cursor.execute("SET SESSION sql_mode = DEFAULT")
         experiment_returning(cursor, conn, version_tuple(version))
+        experiment_uuid_order(cursor, version_tuple(version))
+        experiment_limits(cursor, conn, version_tuple(version))
     finally:
         cursor.execute(f"DROP DATABASE IF EXISTS {ident(SCRATCH)}")
         conn.commit()

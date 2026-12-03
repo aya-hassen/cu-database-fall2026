@@ -42,6 +42,7 @@ def steps(full, rows, save_dir):
         ("migration", ["measure_migration.py"]),
         ("split", ["measure_split.py", str(rows), str(rows)]),
         ("storage", ["measure_storage.py"]),
+        ("range query", ["measure_range_query.py", str(rows), "20"]),
         ("insert speed", ["measure_insert_speed.py", str(min(rows, 100_000)), "3"]
          + ([f"{save_dir}/insert_speed.txt"] if save_dir else [])),
         ("concurrent ALTER", ["measure_concurrent_alter.py", str(rows), "3"]
@@ -73,7 +74,15 @@ def main():
     for name, command in steps(args.full, args.rows, save_dir):
         print(f"=== {name} " + "=" * max(0, 60 - len(name)))
         started = time.perf_counter()
-        result = subprocess.run([sys.executable] + command, cwd=HERE)
+        # these scripts only print, so with --save their output is captured here
+        capture = bool(save_dir) and name in ("migration", "split", "storage", "range query")
+        result = subprocess.run([sys.executable] + command, cwd=HERE, text=True,
+                                stdout=subprocess.PIPE if capture else None)
+        if capture:
+            print(result.stdout, end="")
+            path = os.path.join(HERE, save_dir, name.replace(" ", "_") + ".txt")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(result.stdout)
         print(f"--- {name}: {time.perf_counter() - started:.1f}s\n")
         if result.returncode != 0:
             sys.exit(f"Step '{name}' failed (exit status {result.returncode}). Stopping.")

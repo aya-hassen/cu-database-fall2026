@@ -18,6 +18,7 @@ import ipaddress
 import os
 import pathlib
 import re
+import time
 import unittest
 import uuid
 
@@ -26,6 +27,7 @@ import mysql.connector
 import app_baseline
 import app_modern
 import generate_data
+import measure_range_query
 import returning_demo
 from db import get_connection, ident, statements, version_tuple
 
@@ -288,6 +290,47 @@ class StatementCountTests(DatabaseTestCase):
         self.cursor.execute("SELECT ip_address FROM login_log_baseline ORDER BY ip_address")
         ips = [r[0] for r in self.cursor.fetchall()]
         self.assertLess(ips.index("192.168.1.10"), ips.index("192.168.1.9"))
+
+
+class LimitTests(DatabaseTestCase):
+    def test_aggregate_in_returning_is_refused(self):
+        self.scratch("CREATE OR REPLACE TABLE t_ret (n INT)")
+        with self.assertRaises(mysql.connector.Error):
+            self.cursor.execute("INSERT INTO t_ret VALUES (1) RETURNING SUM(n)")
+
+    def test_inet4_values_go_into_inet6_columns(self):
+        if self.version < (11, 3, 0):
+            self.skipTest("INET4 to INET6 conversion needs MariaDB 11.3 or newer")
+        self.scratch("CREATE OR REPLACE TABLE t_a (v INET4 NOT NULL)")
+        self.scratch("CREATE OR REPLACE TABLE t_b (v INET6 NOT NULL)")
+        self.cursor.execute("INSERT INTO t_a VALUES ('192.168.1.10')")
+        self.cursor.execute("INSERT INTO t_b SELECT v FROM t_a")
+        self.cursor.execute("SELECT v FROM t_b")
+        self.assertEqual(str(self.cursor.fetchone()[0]), "::ffff:192.168.1.10")
+
+    def test_uuid_v7_sorts_in_creation_order(self):
+        if self.version < (11, 7, 0):
+            self.skipTest("UUID_V7() needs MariaDB 11.7 or newer")
+        self.scratch("CREATE OR REPLACE TABLE t_v7 (n INT, v UUID NOT NULL DEFAULT UUID_V7())")
+        for n in range(20):
+            self.cursor.execute("INSERT INTO t_v7 (n) VALUES (%s)", (n,))
+            time.sleep(0.005)
+        self.cursor.execute("SELECT n FROM t_v7 ORDER BY v")
+        self.assertEqual([r[0] for r in self.cursor.fetchall()], list(range(20)))
+
+
+class RangeQueryTests(DatabaseTestCase):
+    def test_inet4_range_is_correct_and_uses_the_index(self):
+        ips = [ip for _id, _user, ip in generate_data.build_rows(100, 5000, "pw")[1]]
+        measure_range_query.build(self.cursor, ips)
+        self.conn.commit()
+        expected = measure_range_query.expected_count(ips)
+        self.cursor.execute(measure_range_query.QUERIES["inet4"][1])
+        self.assertEqual(self.cursor.fetchone()[0], expected)
+        self.assertEqual(measure_range_query.explain(self.cursor, "inet4")["type"], "range")
+        self.cursor.execute(measure_range_query.QUERIES["text_naive"][1])
+        self.assertNotEqual(self.cursor.fetchone()[0], expected)
+        self.assertNotEqual(measure_range_query.explain(self.cursor, "text_inet_aton")["type"], "range")
 
 
 class MigrationTests(DatabaseTestCase):
