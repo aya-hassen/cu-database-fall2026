@@ -22,7 +22,8 @@ import random
 import sys
 import uuid
 
-from app_modern import get_connection, hash_password
+from app_modern import hash_password
+from db import get_connection, ident
 
 SEED = 42
 CHUNK = 1000
@@ -83,21 +84,21 @@ def main():
         cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
         for table in ("login_log_modern", "login_log_baseline",
                       "users_modern", "users_baseline"):
-            cursor.execute(f"TRUNCATE TABLE {table}")  # fixed table names, no user input
+            cursor.execute(f"TRUNCATE TABLE {ident(table)}")
         cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
         for suffix in ("modern", "baseline"):
             insert_chunks(cursor,
-                          f"INSERT INTO users_{suffix} (id, email, password_hash) "
+                          f"INSERT INTO {ident('users_' + suffix)} (id, email, password_hash) "
                           "VALUES (%s, %s, %s)", user_rows)
             insert_chunks(cursor,
-                          f"INSERT INTO login_log_{suffix} (id, user_id, ip_address) "
+                          f"INSERT INTO {ident('login_log_' + suffix)} (id, user_id, ip_address) "
                           "VALUES (%s, %s, %s)", login_rows)
         conn.commit()
 
         for table in ("users_modern", "users_baseline",
                       "login_log_modern", "login_log_baseline"):
-            cursor.execute(f"SELECT COUNT(*) FROM {table}")
+            cursor.execute(f"SELECT COUNT(*) FROM {ident(table)}")
             print(f"{table:<22}{cursor.fetchone()[0]} rows")
     except Exception:
         conn.rollback()

@@ -14,7 +14,7 @@ import sys
 
 import mysql.connector
 
-from app_modern import get_connection
+from db import get_connection
 
 TABLES = [
     "users_modern",

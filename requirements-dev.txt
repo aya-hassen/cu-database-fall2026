@@ -1,0 +1,2 @@
+# only needed to regenerate the charts in docs/ (python make_charts.py)
+matplotlib>=3.8

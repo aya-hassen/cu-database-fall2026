@@ -12,7 +12,8 @@ import ipaddress
 import time
 import uuid
 
-from app_modern import get_connection, hash_password
+from app_modern import hash_password
+from db import get_connection
 
 # Deliberately not in order. The cases that trip up text sorting:
 # .9 vs .10 vs .100, and 10.x.x.x vs 9.x.x.x vs 100.x.x.x.

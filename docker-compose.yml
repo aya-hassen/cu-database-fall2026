@@ -1,0 +1,32 @@
+# A MariaDB server with the project schema loaded, for anyone without a local install.
+#
+#   export DB_PASSWORD='choose_a_password'       (PowerShell: $env:DB_PASSWORD="...")
+#   docker compose up -d --wait
+#   pip install -r requirements.txt
+#   python run_all.py
+#
+# The same DB_PASSWORD (and DB_PORT, if you change it) is read by the Python scripts,
+# so nothing else needs configuring. The schema is loaded the first time the volume
+# is created. To start again from nothing:  docker compose down -v
+#
+# MARIADB_VERSION picks the server: the README's results come from 13.0.2, and
+# UPDATE ... RETURNING needs 13.0 or newer. Check the tag exists on Docker Hub
+# (hub.docker.com/_/mariadb) before relying on a different one.
+services:
+  mariadb:
+    image: mariadb:${MARIADB_VERSION:-13.0}
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD before starting the container}
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  mariadb_data:

@@ -32,7 +32,8 @@ import uuid
 
 import mysql.connector
 
-from app_modern import get_connection, hash_password
+from app_modern import hash_password
+from db import get_connection, ident
 
 IPS = ("192.168.1.10", "192.168.1.9", "10.0.0.2")
 
@@ -84,11 +85,12 @@ def cleanup(cursor, prefix):
     like = prefix + "-%"
     for version in ("modern", "baseline"):
         cursor.execute(
-            f"DELETE FROM login_log_{version} WHERE user_id IN "
-            f"(SELECT id FROM users_{version} WHERE email LIKE %s)",
+            f"DELETE FROM {ident('login_log_' + version)} WHERE user_id IN "
+            f"(SELECT id FROM {ident('users_' + version)} WHERE email LIKE %s)",
             (like,),
         )
-        cursor.execute(f"DELETE FROM users_{version} WHERE email LIKE %s", (like,))
+        cursor.execute(
+            f"DELETE FROM {ident('users_' + version)} WHERE email LIKE %s", (like,))
 
 
 # ---- Scenario A: change e-mail, return old and new ----------------------------
