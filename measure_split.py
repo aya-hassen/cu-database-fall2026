@@ -28,7 +28,7 @@ different data.
 """
 import sys
 
-from app_modern import get_connection
+from db import get_connection, ident
 from generate_data import build_rows, insert_chunks
 
 ASCII_ID = "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
@@ -53,40 +53,41 @@ def table(name):
 def create(cursor, name):
     id_col, user_col, ip_col, parent, _ = VARIANTS[name]
     t = table(name)
-    cursor.execute(f"DROP TABLE IF EXISTS {t}")  # fixed names, no user input
+    cursor.execute(f"DROP TABLE IF EXISTS {ident(t)}")
     cursor.execute(
-        f"CREATE TABLE {t} ("
+        f"CREATE TABLE {ident(t)} ("
         f" id {id_col}, user_id {user_col}, ip_address {ip_col},"
         " logged_in_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
         " PRIMARY KEY (id),"
         f" KEY idx_{t}_user (user_id),"
-        f" CONSTRAINT fk_{t}_user FOREIGN KEY (user_id) REFERENCES {parent} (id)"
+        f" CONSTRAINT fk_{t}_user FOREIGN KEY (user_id) REFERENCES {ident(parent)} (id)"
         ") ENGINE=InnoDB")
 
 
 def load(cursor, name, login_rows):
     t = table(name)
     if VARIANTS[name][4]:  # the server makes the login id
-        insert_chunks(cursor, f"INSERT INTO {t} (user_id, ip_address) VALUES (%s, %s)",
+        insert_chunks(cursor, f"INSERT INTO {ident(t)} (user_id, ip_address) VALUES (%s, %s)",
                       [(user_id, ip) for _id, user_id, ip in login_rows])
     else:
-        insert_chunks(cursor, f"INSERT INTO {t} (id, user_id, ip_address) "
+        insert_chunks(cursor, f"INSERT INTO {ident(t)} (id, user_id, ip_address) "
                       "VALUES (%s, %s, %s)", login_rows)
 
 
 def checksum(cursor, name, with_id):
     """Row count plus a sum of CRC32 over each column's text form."""
     t = table(name)
+    # id_part is one of two fixed literals, never input; every table name goes through ident().
     id_part = "SUM(CRC32(CAST(id AS CHAR)))" if with_id else "0"
     cursor.execute(
         f"SELECT COUNT(*), {id_part}, SUM(CRC32(CAST(user_id AS CHAR))), "
-        f"SUM(CRC32(CAST(ip_address AS CHAR))) FROM {t}")
+        f"SUM(CRC32(CAST(ip_address AS CHAR))) FROM {ident(t)}")
     return cursor.fetchone()
 
 
 def size(cursor, name):
     t = table(name)
-    cursor.execute(f"ANALYZE TABLE {t}")
+    cursor.execute(f"ANALYZE TABLE {ident(t)}")
     cursor.fetchall()
     cursor.execute(
         "SELECT DATA_LENGTH, INDEX_LENGTH FROM information_schema.TABLES "
@@ -108,7 +109,7 @@ def report(title, sizes, rows):
               f"{saved:>19.1f}%")
     each = {n: (base_total - sum(sizes[n])) / rows
             for n in ("inet4_only", "uuid_only", "modern")}
-    print(f"\nBytes saved per row compared with baseline:")
+    print("\nBytes saved per row compared with baseline:")
     print(f"  INET4 alone           {each['inet4_only']:>7.1f}")
     print(f"  UUID alone            {each['uuid_only']:>7.1f}")
     print(f"  the two added up      {each['inet4_only'] + each['uuid_only']:>7.1f}")
@@ -127,7 +128,7 @@ def main():
         cursor.execute("SELECT VERSION()")
         print("MariaDB version:", cursor.fetchone()[0])
         for t in ("users_modern", "users_baseline"):
-            cursor.execute(f"SELECT COUNT(*) FROM {t}")
+            cursor.execute(f"SELECT COUNT(*) FROM {ident(t)}")
             if cursor.fetchone()[0] != n_users:
                 sys.exit(f"{t} does not hold {n_users} rows. Run "
                          f"'python generate_data.py {n_users} {n_logins}' first.")
@@ -154,13 +155,13 @@ def main():
         report("AS LOADED", {n: size(cursor, n) for n in ORDER}, n_logins)
 
         for name in ORDER:
-            cursor.execute(f"OPTIMIZE TABLE {table(name)}")  # fixed names
+            cursor.execute(f"OPTIMIZE TABLE {ident(table(name))}")
             cursor.fetchall()
         report("AFTER OPTIMIZE TABLE (pages packed)",
                {n: size(cursor, n) for n in ORDER}, n_logins)
     finally:
         for name in ORDER:
-            cursor.execute(f"DROP TABLE IF EXISTS {table(name)}")
+            cursor.execute(f"DROP TABLE IF EXISTS {ident(table(name))}")
         conn.commit()
         cursor.close()
         conn.close()

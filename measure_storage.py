@@ -16,7 +16,7 @@ with packed pages. "As loaded" is what a table that grew by random inserts
 looks like. "After OPTIMIZE" is closer to what the column types alone save.
 Row counts come from COUNT(*) (TABLE_ROWS is only an estimate in InnoDB).
 """
-from app_modern import get_connection
+from db import get_connection, ident
 
 PAIRS = [
     ("users", "users_modern", "users_baseline"),
@@ -25,9 +25,9 @@ PAIRS = [
 
 
 def measure(cursor, table):
-    cursor.execute(f"ANALYZE TABLE {table}")  # fixed table names, no user input
+    cursor.execute(f"ANALYZE TABLE {ident(table)}")
     cursor.fetchall()  # ANALYZE returns a result set that must be read
-    cursor.execute(f"SELECT COUNT(*) FROM {table}")
+    cursor.execute(f"SELECT COUNT(*) FROM {ident(table)}")
     (rows,) = cursor.fetchone()
     cursor.execute(
         "SELECT DATA_LENGTH, INDEX_LENGTH FROM information_schema.TABLES "
@@ -67,7 +67,7 @@ def main():
 
         for _label, modern, baseline in PAIRS:
             for table in (modern, baseline):
-                cursor.execute(f"OPTIMIZE TABLE {table}")  # fixed names
+                cursor.execute(f"OPTIMIZE TABLE {ident(table)}")
                 cursor.fetchall()
 
         print("######## AFTER OPTIMIZE TABLE (pages packed) ########\n")

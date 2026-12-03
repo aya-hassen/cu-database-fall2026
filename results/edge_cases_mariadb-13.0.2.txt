@@ -1,0 +1,69 @@
+MariaDB version: 13.0.2-MariaDB
+Server default sql_mode: STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+
+== 1. UUID against CHAR(36)   (sql_mode: strict)
+  input                              UUID column          CHAR(36) column
+  canonical lowercase                accepted             accepted
+  uppercase                          accepted             accepted
+  without dashes                     accepted             accepted
+  with braces                        REJECTED             REJECTED
+  one character too short            REJECTED             accepted
+  not hexadecimal                    REJECTED             accepted
+  empty string                       REJECTED             accepted
+  plain text                         REJECTED             accepted
+  what the UUID column stored: ['5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f', '5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f', '5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f']
+  CHAR(36) rows stored: 7 of 8 (it checks nothing)
+
+== 2. INET4 and INET6 against VARCHAR(15)   (sql_mode: strict)
+  input                    INET4              INET6              VARCHAR(15)
+  plain IPv4               accepted           accepted           accepted
+  leading zeros            accepted           accepted           accepted
+  only three parts         REJECTED           REJECTED           accepted
+  part above 255           REJECTED           REJECTED           accepted
+  trailing space           REJECTED           REJECTED           accepted
+  IPv6 loopback            REJECTED           accepted           accepted
+  IPv4-mapped IPv6         REJECTED           accepted           REJECTED
+  plain text               REJECTED           REJECTED           accepted
+  INET4 stored:  ['192.168.1.10', '192.168.1.10']
+  INET6 stored:  ['::1', '::ffff:192.168.1.10', '::ffff:192.168.1.10', '::ffff:192.168.1.10']
+  VARCHAR stored: ['192.168.001.010', '192.168.1', '192.168.1.10', '192.168.1.10 ', '256.1.1.1', '::1', 'not-an-ip']
+
+== 1. UUID against CHAR(36)   (sql_mode: non-strict, empty)
+  input                              UUID column          CHAR(36) column
+  canonical lowercase                accepted             accepted
+  uppercase                          accepted             accepted
+  without dashes                     accepted             accepted
+  with braces                        accepted+WARNING     accepted+WARNING
+  one character too short            accepted+WARNING     accepted
+  not hexadecimal                    accepted+WARNING     accepted
+  empty string                       accepted+WARNING     accepted
+  plain text                         accepted+WARNING     accepted
+  what the UUID column stored: ['00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', '5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f', '5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f', '5f4d2a10-3b7c-4e0a-9d51-0a1b2c3d4e5f']
+  CHAR(36) rows stored: 8 of 8 (it checks nothing)
+
+== 2. INET4 and INET6 against VARCHAR(15)   (sql_mode: non-strict, empty)
+  input                    INET4              INET6              VARCHAR(15)
+  plain IPv4               accepted           accepted           accepted
+  leading zeros            accepted           accepted           accepted
+  only three parts         accepted+WARNING   accepted+WARNING   accepted
+  part above 255           accepted+WARNING   accepted+WARNING   accepted
+  trailing space           accepted+WARNING   accepted+WARNING   accepted
+  IPv6 loopback            accepted+WARNING   accepted           accepted
+  IPv4-mapped IPv6         accepted+WARNING   accepted           accepted+WARNING
+  plain text               accepted+WARNING   accepted+WARNING   accepted
+  INET4 stored:  ['0.0.0.0', '0.0.0.0', '0.0.0.0', '0.0.0.0', '0.0.0.0', '0.0.0.0', '192.168.1.10', '192.168.1.10']
+  INET6 stored:  ['::', '::', '::', '::', '::1', '::ffff:192.168.1.10', '::ffff:192.168.1.10', '::ffff:192.168.1.10']
+  VARCHAR stored: ['192.168.001.010', '192.168.1', '192.168.1.10', '192.168.1.10 ', '256.1.1.1', '::1', '::ffff:192.168.', 'not-an-ip']
+
+== 4. RETURNING: what it works with, and what it refuses
+  multi-row INSERT                   accepted, returned [(1, 'a'), (2, 'b'), (3, 'c')]
+  INSERT ... SELECT                  accepted, returned [(4, 'd')]
+  ON DUPLICATE KEY UPDATE            accepted, returned [(1, 'a', 11)]
+  REPLACE                            accepted, returned [(6, 'b', 20)]
+  expression and alias               accepted, returned [('E', 10)]
+  DELETE ... RETURNING *             accepted, returned [(7, 'e', 5)]
+  multi-table DELETE                 REJECTED  1064: You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'RETURNING r_items.id' at line 1
+  UPDATE ... RETURNING               accepted, returned [(1, 12)]
+  INSERT then ROLLBACK               returned [(8, 'ghost')]; rows kept after rollback: 0
+  BEFORE INSERT trigger              client typed 'quiet', RETURNING gave [('QUIET',)], table holds ('QUIET',)
+

@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: MariaDB ${{ matrix.mariadb }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 11.8 is the long-term-support line and has no UPDATE ... RETURNING, so
+        # those tests are skipped there; 13.0 runs everything.
+        mariadb: ["11.8", "13.0"]
+    services:
+      mariadb:
+        image: mariadb:${{ matrix.mariadb }}
+        env:
+          MARIADB_ROOT_PASSWORD: ci_only_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ci_only_password
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          pip install pyflakes
+
+      - name: Lint
+        run: python -m pyflakes *.py tests/*.py
+
+      - name: Tests (each claim in the README, against this server version)
+        run: python -m unittest discover -s tests -v
+
+      - name: Load the project schema
+        run: python load_schema.py
+
+      - name: Run every script and measurement on a small data set
+        run: python run_all.py --full --rows 20000 --save
+
+      - name: Keep the outputs of this run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-mariadb-${{ matrix.mariadb }}
+          path: results/run_*
+          if-no-files-found: ignore

@@ -8,6 +8,19 @@ A project for area 1, "SQL that saves you work" for the [MariaDB student databas
 
 **Developed against:** MariaDB 13.0.2 (Windows, local install on both team machines). Tested with Python 3.13.4 and 3.14.3 and `mysql-connector-python` 26.7.0.
 
+**Which server produced which result.** Every result in this README comes from MariaDB 13.0.2. The storage, split, migration, statement-count, `INET4` and `RETURNING` results come from both team machines (Windows). The edge-case, insert-speed and concurrent-`ALTER` results come from one machine (8 CPUs, a 2 GB InnoDB buffer pool, Python 3.14.3); every file name in `results/` that depends on the server carries its version. `python run_all.py --full --save` and the CI workflow (section 7) produce the same files for any server.
+
+**Quick start** (Docker; a local install works too, see section 7):
+
+```
+export DB_PASSWORD='choose_a_password'      # PowerShell: $env:DB_PASSWORD="choose_a_password"
+docker compose up -d --wait                 # MariaDB with the schema loaded
+pip install -r requirements.txt
+python run_all.py                           # demos, edge cases and the tests, about a minute
+```
+
+**Contents:** 1 What this project is · 2 Progress · 3 Data model · 4 The features in plain words · 5 Findings · 6 When each feature is worth it · 7 How to run it, test it and reuse it · 8 How it was made · 9 Limitations · 10 Team · 11 References · 12 Licence
+
 ## 1. What this project is
 
 MariaDB has a set of small SQL features that remove work you would otherwise do in application code. This repository takes three of them and builds one small application twice:
@@ -37,7 +50,12 @@ The application is a signup service with a login log: users register, and every 
 | Split measurement (`measure_split.py`) | Done on MariaDB 13.0.2 on both team members' machines, identical output: what `UUID` and `INET4` each save in `login_log` (section 5) |
 | Migration measurement (`measure_migration.py`) | Done on MariaDB 13.0.2 on both team members' machines, 3 runs each: how long it takes to convert the baseline tables to the native types (section 5) |
 | Type check (`describe_tables.py`) | Done on MariaDB 13.0.2: `DESCRIBE` as text in `results/describe_tables.txt`, all eight column types as expected (section 3) |
-| Insert and query speed | Not done. We report sizes, statement counts and migration times only |
+| Edge cases and failure modes (`edge_cases.py`) | Done on MariaDB 13.0.2: what `UUID`, `INET4`, `INET6` and `RETURNING` accept, refuse or silently change, under strict and non-strict `sql_mode` (section 5) |
+| Insert speed (`measure_insert_speed.py`) | Done on MariaDB 13.0.2: five key variants, 100,000 rows, 5 interleaved repeats, spread reported (section 5). Query speed is not measured |
+| Migration under concurrent writes (`measure_concurrent_alter.py`) | Done on MariaDB 13.0.2: a writer thread inserts while the types are converted, five `ALTER` modes, 3 runs each (section 5) |
+| Tests and CI (`tests/`, `.github/workflows/ci.yml`) | 24 tests, all passing on MariaDB 13.0.2 (on older servers two skip, because they need 13.0). CI runs them on 11.8 and 13.0 |
+| Examples (`examples/`) | Five paste-ready `.sql` files, each run by the tests |
+| Docker, loader, runner (`docker-compose.yml`, `load_schema.py`, `run_all.py`) | Done. Docker path not yet run by us on a 13.0 image |
 
 ## 3. Data model
 
@@ -115,7 +133,9 @@ py describe_tables.py results/describe_tables.txt    # also saves the text, as U
 
 The output of that run on MariaDB 13.0.2 is committed as [`results/describe_tables.txt`](results/describe_tables.txt): the server version, `DESCRIBE` for all four tables, and all eight checked column types matching.
 
-A diagram of the four tables is in [`docs/Data_Titans_Schemas.pdf`](docs/Data_Titans_Schemas.pdf).
+A diagram of the four tables (also as a PDF: [`docs/Data_Titans_Schemas.pdf`](docs/Data_Titans_Schemas.pdf)):
+
+![Diagram of the four tables](docs/schema_diagram.png)
 
 ## 4. The three features, in plain words
 
@@ -280,6 +300,10 @@ What the numbers show:
 - **Server-made ids.** With `DEFAULT UUID()` the table was smaller as loaded (131.6 bytes per row, 58.4% saved) than with the random ids (163.0). After `OPTIMIZE` the two are identical to the byte. So the extra saving as loaded comes from how full the pages were, not from a smaller type, and it disappears once the table is rebuilt. We did not time inserts, so this says nothing about speed.
 - **Sizes are deterministic here.** Each variant was loaded once per machine, from a fixed seed, and both machines gave the same bytes, so there is no variance to report for sizes.
 
+![Bytes per login_log row for each variant, as loaded and after OPTIMIZE TABLE](docs/chart_split_bytes_per_row.png)
+
+*Drawn by `make_charts.py` from `results/split_output_aya.txt`.*
+
 ### Migration: what it costs to switch existing tables (measured)
 
 A team that already has `CHAR(36)` ids and `VARCHAR(15)` addresses would convert them in place. `measure_migration.py` copies the two baseline tables with their 200,000 users and 200,000 logins into a scratch database (`sql_features_migration`, dropped at the end, so the project tables are never altered), then times four `ALTER TABLE` steps as wall-clock seconds seen by the client:
@@ -311,12 +335,68 @@ Aziz's machine (seconds):
 | Add foreign key | 1.17 | 1.12 | 1.22 | 1.17 |
 | **Total** | **4.60** | **4.61** | **4.73** | **4.61** |
 
+![Median seconds per migration step on both machines](docs/chart_migration_seconds.png)
+
 What the numbers show:
 
 - **The whole conversion took about 4.6 seconds** at this size (median total 4.63 s on Aya's machine, 4.61 s on Aziz's). Converting `users.id` is the largest step (2.86 and 2.74 s), then re-adding the foreign key (1.12 and 1.17 s), then `login_log` (0.69 and 0.70 s). Dropping the key is negligible.
 - **Spread.** Aziz's three totals lie between 4.60 and 4.73 s. On Aya's machine the first run took 5.94 s and the other two 4.63 s, with the first run slower in three of the four steps. We do not know why and claim no reason.
 - **Size afterwards.** The migrated tables take 76,775,424 bytes on both machines. The modern tables as loaded take 102,039,552 (the migrated tables are 24.8% smaller) and after `OPTIMIZE TABLE` 74,678,272 (the sum of the two `Total, after OPTIMIZE` rows above), so the migrated tables are 2,097,152 bytes, two 1 MB allocation steps, larger than packed ones. A migrated table is therefore close to a packed one.
-- **Limits.** The tables were idle and small (400,000 rows in all). We did not test a conversion under concurrent writes, so we say nothing about locking or downtime on a live system.
+- **Limits.** The tables were idle and small (400,000 rows in all). These timings are for idle tables. Conversion under concurrent writes is measured separately below.
+
+### Edge cases and failure modes (measured, MariaDB 13.0.2)
+
+`edge_cases.py` feeds awkward input to the native types and to the text columns they replace, under strict and non-strict `sql_mode`, in a scratch database. The output is [`results/edge_cases_mariadb-13.0.2.txt`](results/edge_cases_mariadb-13.0.2.txt). The server's default `sql_mode` here was strict (`STRICT_TRANS_TABLES`). What it showed:
+
+- **`UUID` validates and normalises.** Under strict mode it rejected 5 of 8 inputs (braces, one character short, non-hexadecimal, empty string, plain text) and accepted the canonical, upper-case and dash-less spellings, storing all three as the same lower-case canonical value. `CHAR(36)` accepted 7 of the 8, including the one-character-short string, `not-a-uuid` and the empty string; only the braced input failed, and only because it is 38 characters long.
+- **The protection depends on `sql_mode`.** With an empty `sql_mode` the same five bad inputs were accepted with a warning and stored as `00000000-0000-0000-0000-000000000000`, five rows that look valid. An application that relies on the type to reject bad ids must run in strict mode.
+- **`INET4` rejects what is not an IPv4 address, and rewrites leading zeros.** Strict mode rejected six of eight inputs (three parts, a part above 255, a trailing space, `::1`, an IPv4-mapped IPv6 address, plain text). `192.168.001.010` was accepted and stored as `192.168.1.10`. In non-strict mode the six bad inputs were stored as `0.0.0.0` with a warning.
+- **`INET6` takes dotted IPv4 and stores it in mapped form.** `192.168.1.10` and `192.168.001.010` were accepted and stored as `::ffff:192.168.1.10`, as was the IPv4-mapped input, and `::1` was accepted too. A column meant to hold both address families can therefore be `INET6`. It rejected four inputs under strict mode (three parts, a part above 255, a trailing space, plain text), which non-strict mode stored as `::`.
+- **`VARCHAR(15)` accepted 7 of 8 inputs in strict mode**, among them `256.1.1.1`, `192.168.1` and `not-an-ip`. It refused only the IPv4-mapped IPv6 address, because it is too long, and in non-strict mode it silently cut that address to `::ffff:192.168.`.
+- **`RETURNING` works with** multi-row `INSERT`, `INSERT ... SELECT`, `ON DUPLICATE KEY UPDATE` (it returned the updated row, `qty` 11), `REPLACE` (it returned the new row, with a new id, because `REPLACE` deletes and inserts), expressions with aliases, and `DELETE`. **It refused** a multi-table `DELETE` (syntax error). Inside a transaction that was rolled back, the rows it returned were not kept. With a `BEFORE INSERT` trigger that upper-cases a column, `RETURNING` showed the value the trigger wrote, not the one the client sent.
+- **`UPDATE ... RETURNING` works on 13.0.2.** It returned the changed row with its new `qty` (`(1, 12)`).
+
+### Insert speed (measured, MariaDB 13.0.2)
+
+`measure_insert_speed.py` inserts 100,000 rows into a fresh table for each of five key variants, in batches of 1,000 rows with a `COMMIT` per batch. It runs the variants one after another within each of 5 repeats, so a slow moment on the machine does not land on one variant only. The run used a 2,118,123,520-byte buffer pool, Python 3.14.3 and 8 CPUs. Output: [`results/insert_speed_mariadb-13.0.2.txt`](results/insert_speed_mariadb-13.0.2.txt).
+
+| Variant | Median s | Min to max s | Stdev s | Data + index MB |
+|---|---|---|---|---|
+| `char_v4`: `CHAR(36)`, random v4 ids from Python | 0.81 | 0.78 to 0.96 | 0.08 | 10.0 |
+| `char_v7`: `CHAR(36)`, time-ordered v7 ids from Python | 0.72 | 0.67 to 0.86 | 0.09 | 11.1 |
+| `uuid_v4`: `UUID`, random v4 ids from Python | 0.75 | 0.69 to 0.87 | 0.07 | 6.8 |
+| `uuid_v7`: `UUID`, time-ordered v7 ids from Python | 0.68 | 0.65 to 0.79 | 0.06 | 6.8 |
+| `uuid_server`: `UUID DEFAULT UUID()`, ids made by the server | 0.45 | 0.42 to 0.51 | 0.04 | 4.7 |
+
+![Insert time by key type with min to max bars](docs/chart_insert_speed.png)
+
+- **Random text keys were the slowest variant in every one of the 5 repeats.** `char_v4` took 0.78 to 0.96 s, and each of the other four variants was faster than it in each repeat. Its median is 0.13 s (16%) above the fastest of the client-made variants, `uuid_v7` (0.68 s).
+- **Among the other three variants made by the client, no order is established.** `char_v7` (0.72 s), `uuid_v4` (0.75 s) and `uuid_v7` (0.68 s) have overlapping ranges (0.65 to 0.87 s), and their order changed between repeats: for example `char_v7` was faster than `uuid_v7` in repeats 3 and 4. We therefore do not claim that the native type, or time-ordered ids, are faster on their own.
+- **The server-made variant was the fastest in every repeat** (median 0.45 s, 44% below `char_v4`). This is not a clean comparison of the type: the client does not generate or send ids, and the ids `UUID()` returns are version 1, which are time-based (the output of `app_modern.py` shows the version digit `1`). Two things changed at once, so we claim only that letting the server generate the id was faster here, and not why.
+- **The first repeat was the slowest for every variant.** We do not know why and claim no reason.
+- **Size.** The `UUID` tables took 6.8 MB whether the ids were random or time-ordered, `CHAR(36)` took 10.0 and 11.1 MB, and the server-made table 4.7 MB. We did not investigate why the two `CHAR(36)` tables differ.
+- **What this run could not reach.** The buffer pool was about 2 GB and the largest table 11.1 MB, so every index stayed in memory. The cost of random keys appears when the index no longer fits, and this run says nothing about that case. `python measure_insert_speed.py 5000000 3` with a small `innodb_buffer_pool_size` is the experiment that would.
+
+### Migration under concurrent writes (measured, MariaDB 13.0.2)
+
+`measure_concurrent_alter.py` fills a 200,000-row baseline-style table, starts a thread that inserts single rows as fast as it can, and runs the same type conversion as the migration measurement (`id`, `user_id` to `UUID`, `ip_address` to `INET4`) with different `ALTER` clauses. 3 runs per mode. Output: [`results/concurrent_alter_mariadb-13.0.2.txt`](results/concurrent_alter_mariadb-13.0.2.txt).
+
+| Mode | Outcome | ALTER median s | Writes completed during it | Writes expected if unblocked | Longest stall ms |
+|---|---|---|---|---|---|
+| default (no clause) | done | 0.43 | 555 | 666 | 16.9 |
+| `ALGORITHM=COPY, LOCK=NONE` | done | 0.49 | 532 | 735 | 35.5 |
+| `ALGORITHM=COPY, LOCK=SHARED` | done | 0.49 | 5 | 720 | 507.8 |
+| `ALGORITHM=INPLACE` | refused: "Cannot change column type" | n/a | n/a | n/a | n/a |
+| `ADD COLUMN ..., ALGORITHM=INSTANT` (reference, no type change) | done | 0.01 | 7 | 15 | 7.2 |
+
+![Writes that completed during the ALTER against the writes expected if unblocked](docs/chart_concurrent_alter.png)
+
+- **On 13.0.2 the default conversion does not block writes.** The writer made between about 1,400 and 1,560 inserts per second before the `ALTER`. During the 0.43 to 0.49 s the default `ALTER` ran, 553 to 555 inserts completed per run, which is 80 to 86% of what that rate predicts, and the longest single insert waited 16.9 ms.
+- **`LOCK=NONE` with `ALGORITHM=COPY` is accepted and behaves the same way.** 517 to 546 inserts completed per run (71 to 74% of the prediction) and the longest wait was 35.5 ms.
+- **An explicit `LOCK=SHARED` does block writes.** Only 4 to 5 inserts completed per run against about 700 expected, and the longest insert waited 459 to 508 ms, about as long as the `ALTER` took (0.46 to 0.51 s). So the writes in the other two modes were not simply "unaffected by the test": the lock clause is what stopped them.
+- **`ALGORITHM=INPLACE` is refused** for a type change, with a message that suggests `COPY`.
+- **Writer errors: none** in any mode.
+- **Limits.** The table was small (200,000 rows converted in under half a second), so every pause was short, and it grows with the table. There was one writer on one connection. We did not check afterwards that the rows written during the `ALTER` came through intact, and the script drops its scratch table at the end. The `INSTANT` row is a reference for "no stall at all", not the same work, and its 10 ms window makes the counts small.
 
 ### Summary of measurements
 
@@ -331,16 +411,40 @@ What the numbers show:
 | `users` bytes per row, as loaded / after `OPTIMIZE` | 347.2 / 252.3 | 416.2 / 294.7 | 16.6% / 14.4% smaller |
 | `login_log` bytes saved per row by each type alone, as loaded / after `OPTIMIZE` | n/a | n/a | `INET4` 10.5 / 15.8; `UUID` 137.3 / 100.1; both 153.0 / 110.6 |
 | Converting the baseline tables with `ALTER TABLE` (200,000 users, 200,000 logins), median of 3 runs | n/a | n/a | 4.63 s on Aya's machine, 4.61 s on Aziz's; every row verified |
+| Bad `UUID` input, strict mode | Rejected 5 of 8 | `CHAR(36)` kept 7 of 8 | Validation moves into the type; with an empty `sql_mode` it becomes zeros plus a warning |
+| Insert 100,000 rows, median of 5 | 0.75 s (`UUID`, Python ids) / 0.45 s (server-made ids) | 0.81 s | Random `CHAR(36)` was slowest in every repeat; the other client-made variants overlap; server-made ids fastest |
+| Writes during the type conversion, default `ALTER` | 555 of about 666 completed, longest wait 17 ms | n/a | Writes continue; an explicit `LOCK=SHARED` stops them (5 of about 720) |
+| `ALGORITHM=INPLACE` for the conversion | Refused by the server | n/a | Refused with a message, nothing runs |
 
 ## 6. When each feature is worth it, and when it is not
 
 *What our measurements confirmed or corrected (section 5):*
 
 - **`RETURNING` is not about the id in our baseline.** The baseline generates its UUID in Python, so it already knows the id and does not need a read-back for it. `RETURNING` saves a round trip for values the **server** produces (such as `created_at`) and for `UPDATE` and `DELETE`, where the application otherwise has to `SELECT` first to know which rows changed. The comparison is built around those cases. Confirmed for `UPDATE` and `DELETE`: one statement instead of two (section 5). Where the application already knows the value, as with the Python-generated baseline id, `RETURNING` saves nothing.
-- **`UUID` saves space, and how much depends on the table.** Ids of 16 bytes instead of 36 shrank `login_log`, with `INET4`, by about 48%, and `users` by 14 to 17%. Where the rows are mostly long text, as in `users`, the saving is small. Measured alone, `UUID` saves 43.4% of `login_log` as loaded and 43.2% after `OPTIMIZE` (section 5). We did not measure insert speed. A random UUID primary key scatters inserts across the index whichever type stores it, and the native type makes the key smaller, not sequential. We make no claim about speed.
+- **`UUID` saves space, and how much depends on the table.** Ids of 16 bytes instead of 36 shrank `login_log`, with `INET4`, by about 48%, and `users` by 14 to 17%. Where the rows are mostly long text, as in `users`, the saving is small. Measured alone, `UUID` saves 43.4% of `login_log` as loaded and 43.2% after `OPTIMIZE` (section 5). Insert speed was measured (section 5): random `CHAR(36)` ids were the slowest variant in all 5 repeats, the `UUID` variants were faster than it in every repeat, and ids made by the server were fastest of all. At 100,000 rows with a 2 GB buffer pool every index stayed in memory, so the case where a random key costs most is not covered.
 - **`INET4` matters if you sort or filter by range, and it saves space.** With `VARCHAR(15)` our sort was wrong in 7 of 8 positions and the range query silently missed 2 of 3 rows (section 5). For a table that is only ever read by exact match, the gain is storage alone, and that gain is small: `INET4` alone saved 3.3% of `login_log` as loaded and 6.8% after `OPTIMIZE` (section 5).
 
-## 7. How to run it
+- **`UUID` and `INET4` move validation into the database, if `sql_mode` is strict.** Bad input was rejected with an error (section 5), which is a correctness gain a `CHAR(36)` or `VARCHAR(15)` column never gives. With an empty `sql_mode` the same input is stored as all zeros with a warning, so keep strict mode on.
+- **Converting an existing table did not stop writes on 13.0.2, unless asked to.** The default `ALTER` that converts the types let a concurrent writer carry on, and an explicit `LOCK=SHARED` stopped it for as long as the `ALTER` ran; `INPLACE` is refused for a type change (section 5). Online support depends on the server version, so test the exact `ALTER` on your own version first.
+
+## 7. How to run it, test it and reuse it
+
+### Quickest path: Docker
+
+```
+export DB_PASSWORD='choose_a_password'      # PowerShell: $env:DB_PASSWORD="choose_a_password"
+docker compose up -d --wait                 # MariaDB, schema loaded from database/schema.sql
+pip install -r requirements.txt
+python run_all.py                           # type check, both apps, demos, edge cases, tests
+python run_all.py --full                    # also loads 200,000 rows and runs every measurement
+python run_all.py --full --rows 20000       # the same on a small data set, about a minute
+python run_all.py --full --save             # also saves outputs to results/run_<version>/
+```
+
+`docker-compose.yml` starts `mariadb:13.0` by default (`MARIADB_VERSION=11.8 docker compose up -d --wait` picks another). It uses the same `DB_PASSWORD` and `DB_PORT` as the Python scripts, so nothing else needs configuring. `docker compose down -v` starts again from nothing.
+
+### Without Docker
+
 
 Requirements: MariaDB 13.0 or newer (we used 13.0.2) and Python 3.13 or newer (tested with 3.13.4 and 3.14.3). `UUID` needs MariaDB 10.7+, `INET4` 10.10+, `INSERT ... RETURNING` 10.5+ and `UPDATE ... RETURNING` 13.0+, so everything except scenario A of `returning_demo.py` also runs on older servers.
 
@@ -392,6 +496,40 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
    ```
    Both need the data from step 6. `measure_split.py` needs `generate_data.py` to have been run with the same sizes (the defaults match), and stops with a message if the number of users differs. `measure_migration.py` reads the size of the modern tables "as loaded", and the `OPTIMIZE TABLE` in `measure_storage.py` packs them, so run `measure_migration.py` before `measure_storage.py`, or run `generate_data.py` again first. Each script creates its own scratch tables or database (`split_*` tables, `sql_features_migration`) and drops them at the end, so the account needs the right to create tables and databases.
 
+8. Edge cases, insert speed and migration under writes (they use scratch databases and need no data from step 6):
+   ```
+   py edge_cases.py results/edge_cases_<version>.txt
+   py measure_insert_speed.py 100000 5 results/insert_speed_<version>.txt
+   py measure_concurrent_alter.py 200000 3 results/concurrent_alter_<version>.txt
+   ```
+   The last argument saves the output to a file. `load_schema.py` (`py load_schema.py --reset` to start clean) loads the schema without the `mariadb` command-line client, and `py make_charts.py` redraws the charts in `docs/` from the files in `results/` (needs `requirements-dev.txt`).
+
+### Tests
+
+```
+py -m unittest discover -s tests -v
+```
+
+24 tests, each stating a claim of this README and checking it against the server: the eight column types, that `INET4` sorts and ranges correctly where `VARCHAR` does not, that bad `UUID` and `INET4` input is rejected in strict mode, that `RETURNING` returns what a `SELECT` would, the 5-against-9 statement count, that converting tables keeps every row, that the schema printed in section 3 is the one in `database/schema.sql`, that the generated data is reproducible, and that every example below runs. The tests build their own database (`sql_features_test`) and never touch the project database. Two tests need MariaDB 13.0 and are reported as skipped, with the reason, on older servers; on 13.0.2 all 24 pass.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 as service containers, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version.
+
+### Examples to copy
+
+Each file is self-contained, creates and drops its own `ex_` tables, and runs with `mariadb -u root -p your_database < examples/<file>`. The tests run every one.
+
+| File | Shows | Needs |
+|---|---|---|
+| [`examples/uuid.sql`](examples/uuid.sql) | A `UUID` key with `DEFAULT UUID()`, normalised input | 10.7 |
+| [`examples/inet4.sql`](examples/inet4.sql) | Numeric sort and range query against text | 10.10 |
+| [`examples/returning.sql`](examples/returning.sql) | `INSERT` and `DELETE ... RETURNING` | 10.5 |
+| [`examples/returning_update_13.sql`](examples/returning_update_13.sql) | `UPDATE ... RETURNING` with `OLD_VALUE()` | 13.0 |
+| [`examples/migrate_char_to_uuid.sql`](examples/migrate_char_to_uuid.sql) | Converting existing `CHAR(36)` and `VARCHAR(15)` columns, foreign key included | 10.10 |
+
+The examples also use `CREATE OR REPLACE TABLE`, which makes each script safe to run twice.
+
 **Data.** Generated by our own script with a fixed random seed (42), so every run produces the same ids, e-mails and IP addresses. The IP addresses mix one-, two- and three-digit parts, so text sorting goes wrong on them. All users share one password hash, because hashing 200,000 passwords would take far longer and says nothing about the features we compare.
 
 ## 8. How it was made
@@ -402,13 +540,23 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
 - **Storage.** `ANALYZE TABLE`, then `DATA_LENGTH` and `INDEX_LENGTH` from `information_schema.TABLES`, for all four tables, as loaded and after `OPTIMIZE TABLE`. Rows are counted with `COUNT(*)`.
 - **Split.** `measure_split.py` builds five `login_log` tables from the same rows in the same order, differing only in column types (and, for one, in letting the server make the login id). Each table is checked against the baseline with a checksum before any size is reported. Sizes are read as in the storage measurement, as loaded and after `OPTIMIZE TABLE`.
 - **Migration.** `measure_migration.py` copies the baseline tables into a scratch database, times four `ALTER TABLE` steps with `time.perf_counter()`, then verifies every migrated row against the modern tables. Three runs per machine, each from freshly built scratch tables; every run is reported, with the median.
+- **Edge cases.** `edge_cases.py` runs the same inputs through the native type and through the text column it replaces, in a scratch database, once with a strict `sql_mode` and once with an empty one, and prints what the server did, including warnings. Nothing is asserted from documentation or memory.
+- **Insert speed.** `measure_insert_speed.py` holds row count, batch size, payload and engine constant, builds a fresh table for every repeat, interleaves the variants within each repeat, and reports median, minimum, maximum and standard deviation. Time-ordered ids are made by a version-7 generator written for the script (Python's own arrives in 3.14); the tests check its version and variant bits.
+- **Migration under writes.** `measure_concurrent_alter.py` runs a writer thread on its own connection, measures the writer's rate before the `ALTER`, and compares the inserts that completed during it with the number that rate predicts. Statements the server refuses are results, not crashes.
 - **Machines and repeats.** Windows, MariaDB 13.0.2, InnoDB page size 16,384 bytes, on both team members' machines. Each storage run and each split run was done once per machine. The data is generated from a fixed seed, and the two machines produced identical bytes. Migration was run 3 times per machine, and the times differ between machines and between runs, which is why all runs are shown. We did not measure insert or query speed.
 
-Both applications use parameterized queries (`%s` placeholders, never string pasting), keep credentials out of the code, and count every statement sent to the server so round trips can be compared exactly.
+Every script uses parameterized queries (`%s` placeholders) for values and keeps credentials in environment variables. Table and database names cannot be parameters, so every statement that contains one passes it through `db.ident()`, which accepts only letters, digits and underscores and quotes the result; the tests check that it refuses anything else. The applications count every statement sent to the server so round trips can be compared exactly.
 
 ```
 database/           schema.sql
-docs/               screenshots and the schema diagram
+docs/               screenshots, charts and the schema diagram
+examples/           five paste-ready SQL files
+tests/              unittest suite (24 tests)
+.github/workflows/  CI: lint, tests and every script on MariaDB 11.8 and 13.0
+db.py               connection from environment variables, safe identifiers, helpers
+docker-compose.yml  MariaDB with the schema loaded
+load_schema.py      loads database/schema.sql without the mariadb client
+run_all.py          runs every script in the right order
 app_modern.py       application using UUID, INET4, RETURNING
 app_baseline.py     same application without them
 inet4_demo.py       INET4 against VARCHAR(15): sorting and range query
@@ -418,19 +566,25 @@ generate_data.py    identical synthetic data in both versions (fixed seed)
 measure_storage.py  storage sizes, modern against baseline
 measure_split.py    what UUID and INET4 each save in login_log
 measure_migration.py  time to convert the baseline tables to the native types
+edge_cases.py       bad input, sql_mode and RETURNING limits
+measure_insert_speed.py  insert time per key type, with spread
+measure_concurrent_alter.py  writes during the type conversion
+make_charts.py      draws docs/chart_*.png from results/
 requirements.txt    mysql-connector-python, pinned to the tested version
+requirements-dev.txt  matplotlib, only for make_charts.py
 results/            text output of each run; _aya and _aziz name the machine
 ```
 
 ## 9. Limitations
 
-- Two local servers (one per team member's machine), same version and settings. Statement counts do not depend on hardware, and the sizes came out identical on both machines. Migration times do depend on the machine: they are wall-clock seconds on uncontrolled local machines, three runs each. We did not measure insert or query speed, so we claim nothing about it.
+- Two local servers (one per team member's machine), same version and settings. Statement counts do not depend on hardware, and the sizes came out identical on both machines. Migration times do depend on the machine: they are wall-clock seconds on uncontrolled local machines, three runs each. Edge cases were run once, insert speed 5 times and the concurrent `ALTER` 3 times per mode, all on one team machine. We did not measure query speed.
 - Synthetic data, not production traffic. The data has about one login per user, which is unrealistic.
 - Storage sizes are allocated space, which InnoDB rounds in 1 MB steps. At 200,000 rows that is a few percent. Smaller runs are less reliable.
-- The ids are random version-4 UUIDs inserted in random order, the same on both sides. The split measurement adds one table with server-made ids (`DEFAULT UUID()`), for storage only: we did not time inserts and did not test time-ordered ids, so we make no claim about speed.
+- The ids are random version-4 UUIDs inserted in random order, the same on both sides. The split measurement adds one table with server-made ids (`DEFAULT UUID()`), for storage only: insert time, including time-ordered ids, is measured separately (section 5) at a size where every index fits in memory, so the case where random keys cost time is not covered.
 - The split was measured for `login_log` only. `users` has no `INET4` column, so its saving in section 5 is `UUID` alone.
-- Migration was timed on idle scratch tables with 200,000 users and 200,000 logins, not on a live system. We did not test it under concurrent writes, so we say nothing about locking or downtime. The first of Aya's three runs was slower than the other two and we do not know why.
-- Three features only. We chose depth over a long list.
+- Migration was timed on idle scratch tables with 200,000 users and 200,000 logins, not on a live system. Concurrent writes are measured separately (section 5) with one writer. The first of Aya's three runs was slower than the other two and we do not know why.
+- Three features only (plus `INET6` and `CREATE OR REPLACE` in the edge cases and examples). We chose depth over a long list.
+- The tests cover the behaviour the README claims, not every line of the scripts; there is no coverage measurement. The Docker path has not been run by us.
 
 ## 10. Team
 

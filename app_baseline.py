@@ -12,26 +12,17 @@ Differences from app_modern.py, on purpose:
     logged_in_at) need a second SELECT after each insert
 """
 import hashlib
-import os
 import secrets
 import time
 import uuid
 
 import mysql.connector
 
+from db import get_connection
+
 # Counts every statement sent to the server, same as in app_modern.py,
 # so the two versions can be compared exactly.
 QUERY_COUNT = 0
-
-
-def get_connection():
-    return mysql.connector.connect(
-        host=os.environ.get("DB_HOST", "127.0.0.1"),
-        port=int(os.environ.get("DB_PORT", "3306")),
-        user=os.environ.get("DB_USER", "root"),
-        password=os.environ["DB_PASSWORD"],
-        database=os.environ.get("DB_NAME", "sql_features_project"),
-    )
 
 
 def run(cursor, sql, params=None):

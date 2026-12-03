@@ -1,0 +1,27 @@
+MariaDB version: 13.0.2-MariaDB
+Table: 200,000 rows, one writer thread inserting single rows, 3 runs per mode
+
+run 1  default             done  alter 0.49s  writes during   555 (about 697 if unblocked, writer ran at 1434/s before)  longest stall     14.4 ms  errors 0
+run 1  copy_lock_none      done  alter 0.49s  writes during   517 (about 729 if unblocked, writer ran at 1499/s before)  longest stall     12.0 ms  errors 0
+run 1  copy_lock_shared    done  alter 0.51s  writes during     5 (about 720 if unblocked, writer ran at 1422/s before)  longest stall    507.8 ms  errors 0
+run 1  inplace             REFUSED 1846: ALGORITHM=INPLACE is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY
+run 1  instant_add_column  done  alter 0.01s  writes during     7 (about 16 if unblocked, writer ran at 1540/s before)  longest stall      7.2 ms  errors 0
+run 2  default             done  alter 0.43s  writes during   555 (about 648 if unblocked, writer ran at 1500/s before)  longest stall     16.9 ms  errors 0
+run 2  copy_lock_none      done  alter 0.49s  writes during   546 (about 742 if unblocked, writer ran at 1508/s before)  longest stall     11.8 ms  errors 0
+run 2  copy_lock_shared    done  alter 0.46s  writes during     5 (about 685 if unblocked, writer ran at 1496/s before)  longest stall    458.8 ms  errors 0
+run 2  inplace             REFUSED 1846: ALGORITHM=INPLACE is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY
+run 2  instant_add_column  done  alter 0.01s  writes during     8 (about 15 if unblocked, writer ran at 1502/s before)  longest stall      6.9 ms  errors 0
+run 3  default             done  alter 0.43s  writes during   553 (about 666 if unblocked, writer ran at 1557/s before)  longest stall     16.2 ms  errors 0
+run 3  copy_lock_none      done  alter 0.50s  writes during   532 (about 735 if unblocked, writer ran at 1482/s before)  longest stall     35.5 ms  errors 0
+run 3  copy_lock_shared    done  alter 0.49s  writes during     4 (about 725 if unblocked, writer ran at 1491/s before)  longest stall    489.1 ms  errors 0
+run 3  inplace             REFUSED 1846: ALGORITHM=INPLACE is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY
+run 3  instant_add_column  done  alter 0.01s  writes during     7 (about 15 if unblocked, writer ran at 1409/s before)  longest stall      6.9 ms  errors 0
+
+mode                 ALTER median s  writes during (med)  if unblocked (med)  longest stall (max ms)  writer errors
+default                        0.43                  555                 666                    16.9              0
+copy_lock_none                 0.49                  532                 735                    35.5              0
+copy_lock_shared               0.49                    5                 720                   507.8              0
+inplace             refused by the server in every run
+instant_add_column             0.01                    7                  15                     7.2              0
+
+inplace: REFUSED 1846: ALGORITHM=INPLACE is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY

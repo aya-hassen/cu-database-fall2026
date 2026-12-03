@@ -1,1 +1,4 @@
 __pycache__/
+.venv/
+# outputs of "python run_all.py --save" on your own machine
+results/run_*/

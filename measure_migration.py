@@ -26,29 +26,32 @@ import statistics
 import sys
 import time
 
-from app_modern import get_connection
+from db import get_connection, ident
 
 SCRATCH = "sql_features_migration"
 SOURCE_USERS = "users_baseline"
 SOURCE_LOGINS = "login_log_baseline"
+# Quoted forms for building statements (see db.ident); the plain names stay
+# available for the information_schema queries, which take them as parameters.
+SCRATCH_Q, USERS_Q, LOGINS_Q = ident(SCRATCH), ident(SOURCE_USERS), ident(SOURCE_LOGINS)
 
 
 def build_scratch(cursor):
-    cursor.execute(f"DROP DATABASE IF EXISTS {SCRATCH}")
-    cursor.execute(f"CREATE DATABASE {SCRATCH} CHARACTER SET utf8mb4")
+    cursor.execute(f"DROP DATABASE IF EXISTS {SCRATCH_Q}")
+    cursor.execute(f"CREATE DATABASE {SCRATCH_Q} CHARACTER SET utf8mb4")
     # LIKE copies the project's own baseline tables: same columns, character
     # sets, collations and indexes, whatever this server's defaults are.
-    cursor.execute(f"CREATE TABLE {SCRATCH}.users_baseline LIKE {SOURCE_USERS}")
-    cursor.execute(f"CREATE TABLE {SCRATCH}.login_log_baseline LIKE {SOURCE_LOGINS}")
+    cursor.execute(f"CREATE TABLE {SCRATCH_Q}.users_baseline LIKE {USERS_Q}")
+    cursor.execute(f"CREATE TABLE {SCRATCH_Q}.login_log_baseline LIKE {LOGINS_Q}")
     # LIKE does not copy foreign keys, so add the one from database/schema.sql.
     cursor.execute(
-        f"ALTER TABLE {SCRATCH}.login_log_baseline ADD CONSTRAINT "
+        f"ALTER TABLE {SCRATCH_Q}.login_log_baseline ADD CONSTRAINT "
         "fk_login_log_baseline_user FOREIGN KEY (user_id) "
-        f"REFERENCES {SCRATCH}.users_baseline (id)")
-    cursor.execute(f"INSERT INTO {SCRATCH}.users_baseline "
-                   f"SELECT * FROM {SOURCE_USERS}")
-    cursor.execute(f"INSERT INTO {SCRATCH}.login_log_baseline "
-                   f"SELECT * FROM {SOURCE_LOGINS}")
+        f"REFERENCES {SCRATCH_Q}.users_baseline (id)")
+    cursor.execute(f"INSERT INTO {SCRATCH_Q}.users_baseline "
+                   f"SELECT * FROM {USERS_Q}")
+    cursor.execute(f"INSERT INTO {SCRATCH_Q}.login_log_baseline "
+                   f"SELECT * FROM {LOGINS_Q}")
 
 
 def timed(cursor, sql):
@@ -61,16 +64,16 @@ def migrate(cursor):
     """The four timed steps. Returns {step: seconds}."""
     t = {}
     t["drop foreign key"] = timed(cursor,
-        f"ALTER TABLE {SCRATCH}.login_log_baseline DROP FOREIGN KEY fk_login_log_baseline_user")
+        f"ALTER TABLE {SCRATCH_Q}.login_log_baseline DROP FOREIGN KEY fk_login_log_baseline_user")
     t["users.id to UUID"] = timed(cursor,
-        f"ALTER TABLE {SCRATCH}.users_baseline MODIFY id UUID NOT NULL")
+        f"ALTER TABLE {SCRATCH_Q}.users_baseline MODIFY id UUID NOT NULL")
     t["login_log to UUID, UUID, INET4"] = timed(cursor,
-        f"ALTER TABLE {SCRATCH}.login_log_baseline MODIFY id UUID NOT NULL, "
+        f"ALTER TABLE {SCRATCH_Q}.login_log_baseline MODIFY id UUID NOT NULL, "
         "MODIFY user_id UUID NOT NULL, MODIFY ip_address INET4 NOT NULL")
     t["add foreign key"] = timed(cursor,
-        f"ALTER TABLE {SCRATCH}.login_log_baseline ADD CONSTRAINT "
+        f"ALTER TABLE {SCRATCH_Q}.login_log_baseline ADD CONSTRAINT "
         "fk_login_log_baseline_user FOREIGN KEY (user_id) "
-        f"REFERENCES {SCRATCH}.users_baseline (id)")
+        f"REFERENCES {SCRATCH_Q}.users_baseline (id)")
     t["TOTAL"] = sum(t.values())
     return t
 
@@ -81,18 +84,18 @@ def verify(cursor):
     E-mails are compared as exact bytes (utf8mb4_bin), so the check does not
     depend on the collation either side happens to use."""
     cursor.execute(
-        f"SELECT COUNT(*) FROM {SCRATCH}.login_log_baseline m "
+        f"SELECT COUNT(*) FROM {SCRATCH_Q}.login_log_baseline m "
         "JOIN login_log_modern r ON r.id = m.id AND r.user_id = m.user_id "
         "AND r.ip_address = m.ip_address")
     (logins_ok,) = cursor.fetchone()
     cursor.execute(
-        f"SELECT COUNT(*) FROM {SCRATCH}.users_baseline m "
+        f"SELECT COUNT(*) FROM {SCRATCH_Q}.users_baseline m "
         "JOIN users_modern r ON r.id = m.id AND "
         "r.email COLLATE utf8mb4_bin = m.email COLLATE utf8mb4_bin")
     (users_ok,) = cursor.fetchone()
-    cursor.execute(f"SELECT COUNT(*) FROM {SCRATCH}.users_baseline")
+    cursor.execute(f"SELECT COUNT(*) FROM {SCRATCH_Q}.users_baseline")
     (users_n,) = cursor.fetchone()
-    cursor.execute(f"SELECT COUNT(*) FROM {SCRATCH}.login_log_baseline")
+    cursor.execute(f"SELECT COUNT(*) FROM {SCRATCH_Q}.login_log_baseline")
     (logins_n,) = cursor.fetchone()
     return users_ok, users_n, logins_ok, logins_n
 
@@ -100,7 +103,7 @@ def verify(cursor):
 def sizes(cursor, schema, tables):
     total = 0
     for t in tables:
-        cursor.execute(f"ANALYZE TABLE {schema}.{t}")  # fixed names, no user input
+        cursor.execute(f"ANALYZE TABLE {ident(schema)}.{ident(t)}")
         cursor.fetchall()
     cursor.execute(
         "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) FROM information_schema.TABLES "
@@ -118,9 +121,9 @@ def main():
         print("MariaDB version:", cursor.fetchone()[0])
         cursor.execute("SELECT DATABASE()")
         (project_db,) = cursor.fetchone()
-        cursor.execute(f"SELECT COUNT(*) FROM {SOURCE_USERS}")
+        cursor.execute(f"SELECT COUNT(*) FROM {USERS_Q}")
         (n_users,) = cursor.fetchone()
-        cursor.execute(f"SELECT COUNT(*) FROM {SOURCE_LOGINS}")
+        cursor.execute(f"SELECT COUNT(*) FROM {LOGINS_Q}")
         (n_logins,) = cursor.fetchone()
         if not n_users or not n_logins:
             sys.exit("The baseline tables are empty. Run generate_data.py first.")
@@ -154,7 +157,7 @@ def main():
         if (users_ok, logins_ok) != (users_n, logins_n):
             sys.exit("Migration changed data. Do not report these times.")
     finally:
-        cursor.execute(f"DROP DATABASE IF EXISTS {SCRATCH}")
+        cursor.execute(f"DROP DATABASE IF EXISTS {SCRATCH_Q}")
         conn.commit()
         cursor.close()
         conn.close()
