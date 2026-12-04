@@ -1,0 +1,28 @@
+MariaDB version: 13.0.2-MariaDB
+innodb_buffer_pool_size: 67,108,864 bytes, innodb_flush_log_at_trx_commit: 1
+Rows per run: 2,000,000, batch: 1000 rows per INSERT and COMMIT, repeats: 3
+Python: 3.14.3, CPUs seen by Python: 8
+
+repeat 1 done: char_v4 197.34s   char_v7 14.46s   uuid_v4 118.96s   uuid_v7 15.73s   uuid_server 10.22s   uuid_server_v4 137.71s   uuid_server_v7 11.17s
+repeat 2 done: char_v4 176.40s   char_v7 15.90s   uuid_v4 145.20s   uuid_v7 15.28s   uuid_server 10.32s   uuid_server_v4 105.02s   uuid_server_v7 11.93s
+repeat 3 done: char_v4 170.40s   char_v7 15.81s   uuid_v4 117.70s   uuid_v7 18.18s   uuid_server 10.29s   uuid_server_v4 104.52s   uuid_server_v7 11.21s
+
+variant           median s    min s    max s  stdev s    rows/s   data+index MB
+char_v4             176.40   170.40   197.34    14.15    11,338           183.5
+char_v7              15.81    14.46    15.90     0.81   126,468           203.4
+uuid_v4             118.96   117.70   145.20    15.52    16,812           122.4
+uuid_v7              15.73    15.28    18.18     1.56   127,180           143.4
+uuid_server          10.29    10.22    10.32     0.05   194,408            83.5
+uuid_server_v4      105.02   104.52   137.71    19.02    19,045           125.6
+uuid_server_v7       11.21    11.17    11.93     0.43   178,434            83.5
+
+Median time relative to char_v4 (1.00 = the same; below 1.00 = faster):
+  char_v4           1.00
+  char_v7           0.09
+  uuid_v4           0.67
+  uuid_v7           0.09
+  uuid_server       0.06
+  uuid_server_v4    0.60
+  uuid_server_v7    0.06
+
+Spread: when max minus min is a large part of the median, the machine was too noisy to rank those variants.
