@@ -210,13 +210,16 @@ def experiment_returning(cursor, conn, version):
 
 def experiment_uuid_order(cursor, version):
     say("== 5. Does ORDER BY on a UUID follow creation order?")
-    functions = ["UUID"] + (["UUID_V4", "UUID_V7"] if version >= (11, 7, 0) else [])
-    for function in functions:
+    # whole statements, so no SQL is assembled from names at run time
+    makers = {"UUID": "SET @u = UUID()"}
+    if version >= (11, 7, 0):
+        makers.update({"UUID_V4": "SET @u = UUID_V4()", "UUID_V7": "SET @u = UUID_V7()"})
+    for function, make in makers.items():
         cursor.execute("DROP TABLE IF EXISTS t_order")
         cursor.execute("CREATE TABLE t_order (n INT PRIMARY KEY, v UUID NOT NULL, "
                        "s CHAR(36) CHARACTER SET ascii NOT NULL)")
         for n in range(200):
-            cursor.execute(f"SET @u = {function}()")
+            cursor.execute(make)
             cursor.execute("INSERT INTO t_order VALUES (%s, @u, @u)", (n,))
             time.sleep(0.002)
         result = []
@@ -224,7 +227,7 @@ def experiment_uuid_order(cursor, version):
             cursor.execute(f"SELECT n FROM t_order ORDER BY {ident(column)}")
             result.append([r[0] for r in cursor.fetchall()] == list(range(200)))
         say(f"  {function + '()':<34} UUID column: {result[0]}   CHAR(36) column: {result[1]}")
-    if len(functions) == 1:
+    if len(makers) == 1:
         say("  UUID_V4() and UUID_V7() not run: need MariaDB 11.7 or newer")
     say()
 

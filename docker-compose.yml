@@ -1,13 +1,18 @@
 # A MariaDB server with the project schema loaded, for anyone without a local install.
 #
+# One command, Docker only (starts the server, loads the schema, runs demos and tests):
+#   DB_PASSWORD='choose_a_password' docker compose run --rm runner
+# The same, plus loading the data and running every measurement except the large insert test:
+#   DB_PASSWORD='choose_a_password' RUN_ARGS='--full --save' docker compose run --rm runner
+#
+# To use the server with a local Python instead:
 #   export DB_PASSWORD='choose_a_password'       (PowerShell: $env:DB_PASSWORD="...")
 #   docker compose up -d --wait
 #   pip install -r requirements.txt
 #   python run_all.py
 #
-# The same DB_PASSWORD (and DB_PORT, if you change it) is read by the Python scripts,
-# so nothing else needs configuring. The schema is loaded the first time the volume
-# is created. To start again from nothing:  docker compose down -v
+# The schema is loaded the first time the volume is created. To start again from
+# nothing:  docker compose --profile run down -v
 #
 # MARIADB_VERSION picks the server: the README's results come from 13.0.2, and
 # UPDATE ... RETURNING needs 13.0 or newer. Check the tag exists on Docker Hub
@@ -28,7 +33,7 @@ services:
       timeout: 5s
       retries: 30
 
-  # One command for everything:  DB_PASSWORD=choose_one docker compose run --rm runner
+  # Runs run_all.py inside Docker. RUN_ARGS adds options such as --full or --save.
   runner:
     image: python:3.13-slim
     profiles: [run]
@@ -41,7 +46,8 @@ services:
     environment:
       DB_HOST: mariadb
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
-    command: sh -c "pip install -q -r requirements.txt && python run_all.py"
+      RUN_ARGS: ${RUN_ARGS:-}
+    command: sh -c "pip install -q -r requirements.txt && python run_all.py $$RUN_ARGS"
 
 volumes:
   mariadb_data:

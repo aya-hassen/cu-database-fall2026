@@ -13,6 +13,7 @@ INSERT INTO ex_uuid (name) VALUES ('first'), ('second');
 
 -- RETURNING hands the server-made ids back; no second SELECT.
 INSERT INTO ex_uuid (name) VALUES ('third') RETURNING id, name;
+-- expected: one row, a new UUID (different every run) | third
 
 -- The type validates its input and normalises the spelling:
 --   an uppercase or dash-less UUID is stored in the canonical lower-case form,
@@ -24,5 +25,6 @@ SELECT id FROM ex_uuid WHERE name = 'upper-case input';          -- 5f4d2a10-3b7
 SELECT TABLE_NAME, DATA_LENGTH, INDEX_LENGTH
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ex_uuid';
+-- expected: one row; four tiny rows fit in a single page (16384 bytes with the default page size)
 
 DROP TABLE ex_uuid;

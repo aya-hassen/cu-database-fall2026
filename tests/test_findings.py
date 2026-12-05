@@ -172,9 +172,9 @@ class Inet4Tests(DatabaseTestCase):
         low, high = ipaddress.ip_address("192.168.1.2"), ipaddress.ip_address("192.168.1.20")
         expected = sorted((a for a in self.ADDRESSES if low <= ipaddress.ip_address(a) <= high),
                           key=ipaddress.ip_address)
-        sql = "SELECT ip FROM {} WHERE ip BETWEEN '192.168.1.2' AND '192.168.1.20'"
-        got_native = sorted(self.column(sql.format("t_native")), key=ipaddress.ip_address)
-        got_text = sorted(self.column(sql.format("t_text")), key=ipaddress.ip_address)
+        where = " WHERE ip BETWEEN '192.168.1.2' AND '192.168.1.20'"
+        got_native = sorted(self.column("SELECT ip FROM t_native" + where), key=ipaddress.ip_address)
+        got_text = sorted(self.column("SELECT ip FROM t_text" + where), key=ipaddress.ip_address)
         self.assertEqual(got_native, expected)
         self.assertEqual(len(expected), 3)
         self.assertLess(len(got_text), len(expected))
@@ -325,11 +325,9 @@ class RangeQueryTests(DatabaseTestCase):
         measure_range_query.build(self.cursor, ips)
         self.conn.commit()
         expected = measure_range_query.expected_count(ips)
-        self.cursor.execute(measure_range_query.QUERIES["inet4"][1])
-        self.assertEqual(self.cursor.fetchone()[0], expected)
+        self.assertEqual(measure_range_query.count_matches(self.cursor, "inet4"), expected)
         self.assertEqual(measure_range_query.explain(self.cursor, "inet4")["type"], "range")
-        self.cursor.execute(measure_range_query.QUERIES["text_naive"][1])
-        self.assertNotEqual(self.cursor.fetchone()[0], expected)
+        self.assertNotEqual(measure_range_query.count_matches(self.cursor, "text_naive"), expected)
         self.assertNotEqual(measure_range_query.explain(self.cursor, "text_inet_aton")["type"], "range")
 
 

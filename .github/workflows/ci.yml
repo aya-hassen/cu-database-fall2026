@@ -15,25 +15,26 @@ jobs:
         # 11.8 is the long-term-support line and has no UPDATE ... RETURNING, so
         # those tests are skipped there; 13.0 runs everything.
         mariadb: ["11.8", "13.0"]
-    services:
-      mariadb:
-        image: mariadb:${{ matrix.mariadb }}
-        env:
-          MARIADB_ROOT_PASSWORD: ci_only_password
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
     env:
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
       DB_USER: root
-      DB_PASSWORD: ci_only_password
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start MariaDB with a password made for this run
+        run: |
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run -d --name mariadb -p 3306:3306 \
+            -e MARIADB_ROOT_PASSWORD="$password" mariadb:${{ matrix.mariadb }}
+          for attempt in $(seq 1 60); do
+            docker exec mariadb healthcheck.sh --connect --innodb_initialized && exit 0
+            sleep 2
+          done
+          docker logs mariadb
+          exit 1
 
       - uses: actions/setup-python@v5
         with:
@@ -65,17 +66,22 @@ jobs:
           path: results/run_*
           if-no-files-found: ignore
 
-
   docker:
     name: Docker one-command path
     runs-on: ubuntu-latest
-    env:
-      DB_PASSWORD: ci_only_password
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start MariaDB, load the schema, run the demos and tests
+      - name: Make a password for this run
+        run: |
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "DB_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Start MariaDB, load the schema, run the demos, measurements and tests
         run: docker compose run --rm runner
+        env:
+          RUN_ARGS: --full --rows 20000
 
       - name: Clean up
         if: always()

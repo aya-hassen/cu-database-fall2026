@@ -20,6 +20,8 @@ DB_PASSWORD='choose_a_password' docker compose run --rm runner
 
 In PowerShell: `$env:DB_PASSWORD="choose_a_password"; docker compose run --rm runner`. It starts MariaDB, loads the schema, and runs the demos, edge cases and tests. `docker compose --profile run down -v` removes everything again.
 
+**To see the features without reading any Python,** open the SQL files in [`examples/`](examples/); the table under "Where to look" in section 7 says what each one should show. Where the features do not help is collected at the end of section 6.
+
 **Contents:** 1 What this project is · 2 Progress · 3 Data model · 4 The features in plain words · 5 Findings · 6 When each feature is worth it · 7 How to run it, test it and reuse it · 8 How it was made · 9 Limitations · 10 Team · 11 References · 12 Licence
 
 ## 1. What this project is
@@ -47,7 +49,7 @@ The application is a signup service with a login log: users register, and every 
 | `INET4` demo (`inet4_demo.py`) | Done, run on MariaDB 13.0.2 (section 5) |
 | `RETURNING` comparison (`UPDATE`, `DELETE`) | Done (`returning_demo.py`), run on MariaDB 13.0.2 on both team members' machines: 1 statement vs 2 per operation, identical results (section 5) |
 | Data generator (`generate_data.py`) | Done: 200,000 users and 200,000 logins, fixed seed, identical rows in both versions |
-| Storage measurement (`measure_storage.py`) | Done on MariaDB 13.0.2 on both team members' machines, byte-identical output (section 5) |
+| Storage measurement (`measure_storage.py`) | Done on MariaDB 13.0.2 on both team members' machines, identical figures (section 5) |
 | Split measurement (`measure_split.py`) | Done on MariaDB 13.0.2 on both team members' machines, identical output: what `UUID` and `INET4` each save in `login_log` (section 5) |
 | Migration measurement (`measure_migration.py`) | Done on MariaDB 13.0.2 on both team members' machines, 3 runs each: how long it takes to convert the baseline tables to the native types (section 5) |
 | Type check (`describe_tables.py`) | Done on MariaDB 13.0.2: `DESCRIBE` as text in `results/describe_tables.txt`, all eight column types as expected (section 3) |
@@ -468,14 +470,56 @@ With text there is a choice between a wrong answer and a full index scan: the pl
 - **`RETURNING` is not about the id in our baseline.** The baseline generates its UUID in Python, so it already knows the id and does not need a read-back for it. `RETURNING` saves a round trip for values the **server** produces (such as `created_at`) and for `UPDATE` and `DELETE`, where the application otherwise has to `SELECT` first to know which rows changed. The comparison is built around those cases. Confirmed for `UPDATE` and `DELETE`: one statement instead of two (section 5). Where the application already knows the value, as with the Python-generated baseline id, `RETURNING` saves nothing.
 - **`UUID` saves space, and how much depends on the table.** Ids of 16 bytes instead of 36 shrank `login_log`, with `INET4`, by about 48%, and `users` by 14 to 17%. Where the rows are mostly long text, as in `users`, the saving is small. Measured alone, `UUID` saves 43.4% of `login_log` as loaded and 43.2% after `OPTIMIZE` (section 5).
 - **Choose the UUID version for a large table.** Once the index no longer fit in memory, random (v4) keys were 6.6 to 11.2 times slower to insert than time-ordered ones (two machines). Use `UUID_V7()` or `UUID()` for keys; keep `UUID_V4()` for cases where an id must not reveal creation order, and expect to pay for it on inserts.
+- **Think about what an id reveals.** `UUID()` makes a version 1 value, built from a timestamp and a node number; on Windows, Linux and several other systems the node number can come from the network card's MAC address ([`UUID()` documentation](https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/uuid)). The same page says the values cannot always be relied on to be unguessable. `UUID_V7()` is also time-ordered and holds a timestamp; `UUID_V4()` is random. If outsiders see your ids and should learn nothing about the server, prefer `UUID_V7()` or `UUID_V4()` to `UUID()`, and never treat an id as a secret.
+- **Check replication settings before relying on `DEFAULT UUID()`.** The same page says statements calling `UUID()` are not safe for statement-based replication. We did not test replication (section 9).
 - **`INET4` matters if you sort or filter by range, and it saves space.** With `VARCHAR(15)` our sort was wrong in 7 of 8 positions and the range query silently missed 2 of 3 rows; making the text query correct with `INET_ATON` turned an index range into a full index scan (section 5). For a table that is only ever read by exact match, the gain is storage alone, and that gain is small: `INET4` alone saved 3.3% of `login_log` as loaded and 6.8% after `OPTIMIZE`.
 
 - **`UUID` and `INET4` move validation into the database, if `sql_mode` is strict.** Bad input was rejected with an error (section 5), which is a correctness gain a `CHAR(36)` or `VARCHAR(15)` column never gives. With an empty `sql_mode` the same input is stored as all zeros with a warning, so keep strict mode on.
 - **Converting an existing table did not stop writes on 13.0.2, unless asked to.** The default `ALTER` that converts the types let a concurrent writer carry on, and an explicit `LOCK=SHARED` stopped it for as long as the `ALTER` ran; `INPLACE` is refused for a type change (section 5). Online support depends on the server version, so test the exact `ALTER` on your own version first.
 
+### Where these features lose, or gain nothing
+
+The cases where our own runs on MariaDB 13.0.2, or the server's refusals, count against the modern version.
+
+| Situation | What happened | Evidence |
+|---|---|---|
+| Bad input with an empty `sql_mode` | The native type stored zeros with a warning, so what was sent is gone. The text column kept inputs such as `not-an-ip` or `256.1.1.1` as typed, although it cut an over-long address short | [edge cases](results/edge_cases_mariadb-13.0.2.txt) |
+| IPv6 addresses | `INET4` refuses them in strict mode. A column for both families needs `INET6` | [edge cases](results/edge_cases_mariadb-13.0.2.txt) |
+| Small tables, index in memory | `UUID` with random ids was not clearly faster to insert than `CHAR(36)`: medians 0.71 s and 0.77 s, with overlapping ranges | [insert speed](results/insert_speed_mariadb-13.0.2.txt) |
+| Time-ordered ids made in Python | Much faster than random ids on the large test, but the `UUID` tables took more space: 145.5 against 126.6 MB (Aziz), 143.4 against 122.4 MB (Aya). We did not investigate why | [Aziz](results/insert_speed_large_mariadb-13.0.2_aziz.txt), [Aya](results/insert_speed_large_mariadb-13.0.2_aya.txt) |
+| `INET4` for storage only | On its own it saved 3.3% of `login_log` as loaded, 6.8% after `OPTIMIZE` | [split](results/split_output_aya.txt) |
+| `RETURNING` when the application already knows the value | No statement saved, as with the id the baseline makes in Python | section 5, statements per signup flow |
+| `RETURNING` limits | Multi-table `DELETE`, aggregates and multi-row subqueries are refused; `UPDATE ... RETURNING` needs 13.0 | [edge cases](results/edge_cases_mariadb-13.0.2.txt) |
+| Converting an existing table | `ALGORITHM=INPLACE` is refused for the type change, and our migration drops the foreign key first, so it is not enforced until it is added back | [concurrent `ALTER`](results/concurrent_alter_mariadb-13.0.2.txt), [example](examples/migrate_char_to_uuid.sql) |
+
 ## 7. How to run it, test it and reuse it
 
-### Quickest path: Docker
+### Quickest path: Docker, one command
+
+Only Docker is needed:
+
+```
+DB_PASSWORD='choose_a_password' docker compose run --rm runner
+```
+
+It starts MariaDB, loads the schema, and runs the type check, both apps, the demos, the edge cases and the tests. To also load the data and run every measurement (except the large insert test, step 8 below), saving the outputs to `results/run_<version>/`:
+
+```
+DB_PASSWORD='choose_a_password' RUN_ARGS='--full --save' docker compose run --rm runner
+```
+
+In PowerShell:
+
+```
+$env:DB_PASSWORD="choose_a_password"
+$env:RUN_ARGS="--full --save"            # leave this line out for the short run
+docker compose run --rm runner
+Remove-Item Env:RUN_ARGS
+```
+
+`docker compose --profile run down -v` removes everything again.
+
+### Docker server with a local Python
 
 ```
 export DB_PASSWORD='choose_a_password'      # PowerShell: $env:DB_PASSWORD="choose_a_password"
@@ -487,13 +531,7 @@ python run_all.py --full --rows 20000       # the same on a small data set, abou
 python run_all.py --full --save             # also saves outputs to results/run_<version>/
 ```
 
-`docker-compose.yml` starts `mariadb:13.0` by default (`MARIADB_VERSION=11.8 docker compose up -d --wait` picks another). It uses the same `DB_PASSWORD` and `DB_PORT` as the Python scripts, so nothing else needs configuring. `docker compose down -v` starts again from nothing.
-
-With Docker alone (no local Python), one command starts the server, loads the schema and runs the demos and tests:
-
-```
-DB_PASSWORD='choose_a_password' docker compose run --rm runner
-```
+`docker-compose.yml` starts `mariadb:13.0` by default (set `MARIADB_VERSION=11.8` for another). It uses the same `DB_PASSWORD` and `DB_PORT` as the Python scripts, so nothing else needs configuring.
 
 ### Where to look
 
@@ -507,8 +545,8 @@ DB_PASSWORD='choose_a_password' docker compose run --rm runner
 
 ### Without Docker
 
-
-Requirements: MariaDB 13.0 or newer (we used 13.0.2) and Python 3.13 or newer (tested with 3.13.4 and 3.14.3). `UUID` needs MariaDB 10.7+, `INET4` 10.10+, `INSERT ... RETURNING` 10.5+ and `UPDATE ... RETURNING` 13.0+, so everything except scenario A of `returning_demo.py` also runs on older servers.
+- **To reproduce our results:** MariaDB 13.0 or newer (we used 13.0.2) and Python 3.13 or newer (tested with 3.13.4 and 3.14.3).
+- **On an older server:** `UUID` needs MariaDB 10.7+, `INET4` 10.10+, `INSERT ... RETURNING` 10.5+ and `UPDATE ... RETURNING` 13.0+. The project therefore needs at least 10.10; features and tests that need a newer server are skipped with a message.
 
 The commands below use `py`, the Windows Python launcher. On Linux or macOS use `python3` instead. In Git Bash plain `python` can resolve to a different Python without pip, which is why we use `py`.
 
@@ -562,7 +600,7 @@ The commands below use `py`, the Windows Python launcher. On Linux or macOS use 
    ```
    py edge_cases.py results/edge_cases_<version>.txt
    py measure_insert_speed.py 100000 5 results/insert_speed_<version>.txt
-   py measure_concurrent_alter.py 200000 3 results/concurrent_alter_<version>.txt
+   py measure_concurrent_alter.py 200000 5 results/concurrent_alter_<version>.txt
    ```
    The range query measurement is `py measure_range_query.py 200000 20 results/range_query_<version>.txt`.
 
@@ -580,7 +618,7 @@ py -m unittest discover -s tests -v
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 as service containers, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version. A second job runs the one-command Docker path.
+`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 in containers, each with a random password made for that run, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version. A second job runs the one-command Docker path with `--full --rows 20000`.
 
 ### Examples to copy
 
@@ -612,7 +650,7 @@ The examples also use `CREATE OR REPLACE TABLE`, which makes each script safe to
 - **Migration under writes.** `measure_concurrent_alter.py` runs a writer thread on its own connection, measures the writer's rate before the `ALTER`, compares the inserts that completed during it with the number that rate predicts, and afterwards reads back every row the writer inserted. Statements the server refuses are results, not crashes.
 - **Machines and repeats.** Windows, MariaDB 13.0.2, InnoDB page size 16,384 bytes, on both team members' machines. Each storage run and each split run was done once per machine. The data is generated from a fixed seed, and the two machines produced identical bytes. Migration was run 3 times per machine, and the times differ between machines and between runs, which is why all runs are shown. The large insert test was run on both machines; edge cases, in-memory insert speed, concurrent `ALTER` and range queries on one.
 
-Every script uses parameterized queries (`%s` placeholders) for values and keeps credentials in environment variables. Table and database names cannot be parameters, so every statement that contains one passes it through `db.ident()`, which accepts only letters, digits and underscores and quotes the result; the tests check that it refuses anything else. The applications count every statement sent to the server so round trips can be compared exactly.
+Every script uses parameterized queries (`%s` placeholders) for values and keeps credentials in environment variables. Table and database names cannot be parameters, so a name that is put into a statement from a variable passes through `db.ident()`, which accepts only letters, digits and underscores and quotes the result; the tests check that it refuses anything else. The other parts that are assembled, such as column types and `ALTER` clauses in the measurement scripts, come from fixed lists in the code, never from user input. The applications count every statement sent to the server so round trips can be compared exactly.
 
 ```
 database/           schema.sql
@@ -665,7 +703,7 @@ results/            text output of each run; _aya and _aziz name the machine
 ## 11. References
 
 - [MariaDB student database projects, 2026-09](https://mariadb.org/bachelor_hackathon_2026-09/), area 1
-- MariaDB reference: [`UUID`](https://mariadb.com/docs/server/reference/data-types/string-data-types/uuid-data-type), [`INET4`](https://mariadb.com/docs/server/reference/data-types/string-data-types/inet4), [`INSERT ... RETURNING`](https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/inserting-loading-data/insertreturning), [`OLD_VALUE()`](https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/old-value)
+- MariaDB reference: [`UUID`](https://mariadb.com/docs/server/reference/data-types/string-data-types/uuid-data-type), [`INET4`](https://mariadb.com/docs/server/reference/data-types/string-data-types/inet4), [`INSERT ... RETURNING`](https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/inserting-loading-data/insertreturning), [`OLD_VALUE()`](https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/old-value), [`UUID()`](https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/uuid)
 
 ## 12. Licence
 
