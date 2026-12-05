@@ -2,6 +2,6 @@ MariaDB version: 13.0.2-MariaDB
 Rows: 200,000, range 10.0.0.0 to 10.63.255.255, expected matches: 10,124, repeats: 20
 
 variant           matches  correct  EXPLAIN type  rows est.  median ms   min ms   max ms  stdev ms
-inet4               10124     True         range      20452       2.35     2.09     3.15      0.30
-text_naive          34337    False         range      70214       4.90     4.52     8.95      1.35
-text_inet_aton      10124     True         index     199837      25.92    24.18    40.33      3.86
+inet4               10124     True         range      20452       2.38     2.08     3.53      0.42
+text_naive          34337    False         range      70214       4.99     4.60    10.83      1.41
+text_inet_aton      10124     True         index     199813      25.21    24.00    41.48      4.32

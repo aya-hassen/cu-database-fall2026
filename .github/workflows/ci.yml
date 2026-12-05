@@ -83,6 +83,15 @@ jobs:
         env:
           RUN_ARGS: --full --rows 20000
 
+      - name: Run every example inside the server container, as the README shows
+        run: |
+          docker compose up -d --wait
+          for file in examples/*.sql; do
+            name="$(basename "$file")"
+            echo "=== $name"
+            docker compose exec -T mariadb sh -c "mariadb -t -v -uroot -p\$MARIADB_ROOT_PASSWORD sql_features_project < /examples/$name"
+          done
+
       - name: Clean up
         if: always()
         run: docker compose --profile run down -v
