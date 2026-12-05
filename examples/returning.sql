@@ -12,12 +12,15 @@ CREATE OR REPLACE TABLE ex_orders (
 -- Without RETURNING you insert, then SELECT to learn the id and the timestamp the server made.
 -- With it, one statement:
 INSERT INTO ex_orders (customer) VALUES ('Ada'), ('Grace') RETURNING id, created_at;
+-- expected: two rows, id 1 and 2, each with the time of the insert
 
 -- It can return expressions, not only columns:
 INSERT INTO ex_orders (customer) VALUES ('Edsger') RETURNING id, UPPER(customer) AS shouting;
+-- expected: 3 | EDSGER
 
 -- DELETE tells you what it removed, so you do not SELECT ... FOR UPDATE first:
 DELETE FROM ex_orders WHERE customer = 'Grace' RETURNING id, customer;
+-- expected: 2 | Grace
 
 -- It also works with ON DUPLICATE KEY UPDATE and REPLACE (see results/edge_cases_*.txt).
 

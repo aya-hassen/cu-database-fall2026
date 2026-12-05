@@ -28,17 +28,17 @@ from generate_data import build_rows, insert_chunks
 SCRATCH = "sql_features_range"
 LOW, HIGH = "10.0.0.0", "10.63.255.255"
 
-# name -> (table, query). The bounds are the two constants above.
-QUERIES = {
-    "inet4": ("range_inet4",
-              f"SELECT COUNT(*) FROM range_inet4 WHERE ip BETWEEN '{LOW}' AND '{HIGH}'"),
-    "text_naive": ("range_text",
-                   f"SELECT COUNT(*) FROM range_text WHERE ip BETWEEN '{LOW}' AND '{HIGH}'"),
-    "text_inet_aton": ("range_text",
-                       "SELECT COUNT(*) FROM range_text WHERE INET_ATON(ip) "
-                       f"BETWEEN INET_ATON('{LOW}') AND INET_ATON('{HIGH}')"),
-}
 TABLES = {"range_inet4": "INET4 NOT NULL", "range_text": "VARCHAR(15) CHARACTER SET ascii NOT NULL"}
+
+# name -> query. Table names are quoted by db.ident(); the bounds are always
+# passed as parameters (BOUNDS), never written into the statement.
+BOUNDS = (LOW, HIGH)
+QUERIES = {
+    "inet4": f"SELECT COUNT(*) FROM {ident('range_inet4')} WHERE ip BETWEEN %s AND %s",
+    "text_naive": f"SELECT COUNT(*) FROM {ident('range_text')} WHERE ip BETWEEN %s AND %s",
+    "text_inet_aton": (f"SELECT COUNT(*) FROM {ident('range_text')} "
+                       "WHERE INET_ATON(ip) BETWEEN INET_ATON(%s) AND INET_ATON(%s)"),
+}
 
 
 def build(cursor, ips):
@@ -57,8 +57,14 @@ def expected_count(ips):
     return sum(1 for ip in ips if low <= ipaddress.IPv4Address(ip) <= high)
 
 
+def count_matches(cursor, name):
+    cursor.execute(QUERIES[name], BOUNDS)
+    (count,) = cursor.fetchone()
+    return count
+
+
 def explain(cursor, name):
-    cursor.execute("EXPLAIN " + QUERIES[name][1])
+    cursor.execute("EXPLAIN " + QUERIES[name], BOUNDS)
     columns = [d[0] for d in cursor.description]
     return dict(zip(columns, cursor.fetchone()))
 
@@ -90,10 +96,9 @@ def main():
         times = {name: [] for name in QUERIES}
         counts = {}
         for _ in range(repeats):
-            for name, (_table, query) in QUERIES.items():
+            for name in QUERIES:
                 start = time.perf_counter()
-                cursor.execute(query)
-                (counts[name],) = cursor.fetchone()
+                counts[name] = count_matches(cursor, name)
                 times[name].append(1000 * (time.perf_counter() - start))
 
         say(f"{'variant':<16}{'matches':>9}{'correct':>9}{'EXPLAIN type':>14}{'rows est.':>11}"

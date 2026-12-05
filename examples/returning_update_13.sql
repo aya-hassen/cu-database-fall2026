@@ -12,5 +12,6 @@ INSERT INTO ex_accounts (email) VALUES ('old@example.com');
 -- Without this you SELECT ... FOR UPDATE, then UPDATE: two statements to learn the old value safely.
 UPDATE ex_accounts SET email = 'new@example.com' WHERE id = 1
 RETURNING OLD_VALUE(email) AS old_email, email AS new_email;
+-- expected: old@example.com | new@example.com
 
 DROP TABLE ex_accounts;
