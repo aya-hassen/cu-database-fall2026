@@ -437,11 +437,11 @@ What the numbers show:
 
 | Query | Rows counted | Correct | `EXPLAIN` type | Estimated rows | Median ms | Min to max ms | Stdev ms |
 |---|---|---|---|---|---|---|---|
-| `INET4`, `BETWEEN` | 10,124 | yes | `range` | 20,452 | 2.35 | 2.09 to 3.15 | 0.30 |
-| Text, `BETWEEN` | 34,337 | **no** | `range` | 70,214 | 4.90 | 4.52 to 8.95 | 1.35 |
-| Text, `INET_ATON(ip) BETWEEN` | 10,124 | yes | `index` | 199,837 | 25.92 | 24.18 to 40.33 | 3.86 |
+| `INET4`, `BETWEEN` | 10,124 | yes | `range` | 20,452 | 2.38 | 2.08 to 3.53 | 0.42 |
+| Text, `BETWEEN` | 34,337 | **no** | `range` | 70,214 | 4.99 | 4.60 to 10.83 | 1.41 |
+| Text, `INET_ATON(ip) BETWEEN` | 10,124 | yes | `index` | 199,813 | 25.21 | 24.00 to 41.48 | 4.32 |
 
-With text there is a choice between a wrong answer and a full index scan: the plain comparison counted more than three times the right number, and the correct `INET_ATON` form read the whole index and had a median 11 times that of `INET4`.
+With text there is a choice between a wrong answer and a full index scan: the plain comparison counted more than three times the right number, and the correct `INET_ATON` form read the whole index and had a median about 11 times that of `INET4`.
 
 ### Summary of measurements
 
@@ -459,7 +459,7 @@ With text there is a choice between a wrong answer and a full index scan: the pl
 | Bad `UUID` input, strict mode | Rejected 5 of 8 | `CHAR(36)` kept 7 of 8 | Validation moves into the type; with an empty `sql_mode` it becomes zeros plus a warning |
 | Insert 100,000 rows, index in memory, median of 5 | 0.71 s (`UUID`, random ids) / 0.45 s (`DEFAULT UUID()`) | 0.77 s | Server-made `UUID()` fastest in every repeat |
 | Insert 2,000,000 rows, 64 MiB buffer pool, median of 3, Aziz / Aya | 95.78 / 118.96 s random; 14.59 / 15.73 s time-ordered; 9.45 / 10.29 s `DEFAULT UUID()` | 151.82 / 176.40 s random `CHAR(36)` | Time-ordered keys are 6.6 to 11.2 times faster than random ones |
-| Indexed range query, 200,000 rows, median of 20 | 2.35 ms, correct | 4.90 ms wrong / 25.92 ms correct with `INET_ATON` | Text is either wrong or scans the index |
+| Indexed range query, 200,000 rows, median of 20 | 2.38 ms, correct | 4.99 ms wrong / 25.21 ms correct with `INET_ATON` | Text is either wrong or scans the index |
 | Writes during the type conversion, default `ALTER`, median of 5 | 836 of about 939 completed, longest wait 11.5 ms | n/a | Writes continue; an explicit `LOCK=SHARED` stops them (4 of about 980) |
 | `ALGORITHM=INPLACE` for the conversion | Refused by the server | n/a | Refused with a message, nothing runs |
 
@@ -618,11 +618,20 @@ py -m unittest discover -s tests -v
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 in containers, each with a random password made for that run, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version. A second job runs the one-command Docker path with `--full --rows 20000`.
+`.github/workflows/ci.yml` starts MariaDB 11.8 and 13.0 in containers, each with a random password made for that run, lints the code, runs the tests, loads the schema, runs `run_all.py --full --rows 20000 --save` and keeps `results/run_*` as a build artefact. That artefact lets anyone see the same measurements on another server version. A second job runs the one-command Docker path with `--full --rows 20000`, then runs every example inside the server container with the command shown under "Examples to copy".
 
 ### Examples to copy
 
 Each file is self-contained, creates and drops its own `ex_` tables, and runs with `mariadb -u root -p your_database < examples/<file>`. The tests run every one.
+
+**With Docker only,** run an example inside the server container and see each statement with its result. These commands work the same in PowerShell, Git Bash, Linux and macOS, after `DB_PASSWORD` is set as above (use a password without spaces or quotes):
+
+```
+docker compose up -d --wait
+docker compose exec mariadb sh -c 'mariadb -t -v -uroot -p$MARIADB_ROOT_PASSWORD sql_features_project < /examples/uuid.sql'
+```
+
+Replace `uuid.sql` with any file in the table below. The comments marked `expected` in the files say what to look for.
 
 | File | Shows | Needs |
 |---|---|---|

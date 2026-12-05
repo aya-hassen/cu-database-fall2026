@@ -26,6 +26,7 @@ services:
       - "${DB_PORT:-3306}:3306"
     volumes:
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./examples:/examples:ro      # so the SQL examples can be run inside the server
       - mariadb_data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
